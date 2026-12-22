@@ -1,0 +1,191 @@
+package accessgraph;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import accessgraph.AuthorizationEngine.*;
+import accessgraph.Expression.*;
+import static accessgraph.AuthorizationEngine.Truth.*;
+import static accessgraph.Expression.Operator.*;
+
+/** Run directly with Java 21. No external test framework or assertion flags required. */
+public final class ExpressionTest {
+    private static void expect(Object expected, Object actual) {
+        if (!expected.equals(actual)) throw new AssertionError("Expected " + expected + ", got " + actual);
+    }
+
+    private static void rejects(Runnable action) {
+        try { action.run(); } catch (IllegalArgumentException expected) { return; }
+        throw new AssertionError("Expected a rejection");
+    }
+
+    private static Expression compare(String attribute, Operator operator, Object value) {
+        return new Compare(new Attribute(attribute), operator, new Literal(value));
+    }
+
+    private static Expression every(String attribute, Operator operator, Object value) {
+        return new Every(new Attribute(attribute), operator, new Literal(value));
+    }
+
+    private static Expression and(Expression... children) { return new And(List.of(children)); }
+    private static Expression or(Expression... children) { return new Or(List.of(children)); }
+    private static Expression not(Expression child) { return new Not(child); }
+
+    private static Decision decide(Facts facts, Kind kind, Expression condition) {
+        var always = new Policy<Facts>("Always", kind == Kind.GRANT ? Kind.REQUIREMENT : Kind.GRANT, f -> TRUE, f -> TRUE);
+        var policy = new Policy<Facts>("Tested", kind, f -> TRUE, condition::evaluate);
+        var standard = AuthorizationEngine.evaluate(facts, List.of(always, policy), Mode.STANDARD).decision();
+        expect(standard, AuthorizationEngine.evaluate(facts, List.of(always, policy), Mode.EXPLAIN).decision());
+        return standard;
+    }
+
+    /** The decisions made in Step 9, checked through the authorization engine. */
+    private static void designDecisions() {
+        var sally = new Facts(Map.of("user.departments", List.of("Engineering"), "user.contractor", false,
+                "user.expiry_dates", List.of()));
+
+        // 1. Unknown matters only when it could change the answer.
+        var engineeringOrClearance = or(compare("user.departments", CONTAINS, "Engineering"),
+                compare("user.clearance", GREATER_OR_EQUAL, 3));
+        expect(Decision.PERMIT, decide(sally, Kind.GRANT, engineeringOrClearance));
+        var notExpiredContractor = not(and(compare("user.contractor", EQUAL, true),
+                compare("user.badge_expired", EQUAL, true)));
+        expect(Decision.PERMIT, decide(sally, Kind.REQUIREMENT, notExpiredContractor));
+
+        // 2. "All" over an empty list is unknown, so neither the rule nor its opposite can grant access.
+        var allCurrent = every("user.expiry_dates", GREATER_OR_EQUAL, LocalDate.of(2026, 12, 22));
+        expect(UNKNOWN, allCurrent.evaluate(sally));
+        expect(Reason.EMPTY_LIST, allCurrent.explain(sally).getFirst().reason());
+        for (var kind : Kind.values()) {
+            expect(Decision.DENY, decide(sally, kind, allCurrent));
+            expect(Decision.DENY, decide(sally, kind, not(allCurrent)));
+        }
+
+        // 3. NOT cannot turn a missing record into permission. A known false can.
+        var notInvestigated = not(compare("user.under_investigation", EQUAL, true));
+        expect(UNKNOWN, notInvestigated.evaluate(sally));
+        expect(Decision.DENY, decide(sally, Kind.GRANT, notInvestigated));
+        expect(Decision.PERMIT, decide(new Facts(Map.of("user.under_investigation", false)), Kind.GRANT, notInvestigated));
+    }
+
+    private static void comparisons() {
+        var facts = new Facts(Map.of("level", 3, "name", "Advanced", "date", LocalDate.of(2027, 1, 5),
+                "active", true, "scores", List.of(70, 90), "none", List.of()));
+        expect(TRUE, compare("level", EQUAL, new java.math.BigDecimal("3.0")).evaluate(facts));
+        expect(FALSE, compare("level", NOT_EQUAL, 3).evaluate(facts));
+        expect(FALSE, compare("level", LESS, 3).evaluate(facts));
+        expect(TRUE, compare("level", LESS_OR_EQUAL, 3).evaluate(facts));
+        expect(FALSE, compare("level", GREATER, 3).evaluate(facts));
+        expect(TRUE, compare("level", GREATER_OR_EQUAL, 3).evaluate(facts));
+        expect(TRUE, compare("date", GREATER, LocalDate.of(2026, 12, 31)).evaluate(facts));
+        expect(TRUE, compare("active", NOT_EQUAL, false).evaluate(facts));
+        expect(TRUE, new Compare(new Attribute("name"), EQUAL, new Attribute("name")).evaluate(facts));
+
+        expect(TRUE, every("scores", GREATER_OR_EQUAL, 70).evaluate(facts));
+        expect(FALSE, every("scores", GREATER, 70).evaluate(facts));
+        expect(TRUE, compare("scores", CONTAINS, 90).evaluate(facts));
+        expect(FALSE, compare("scores", CONTAINS, 80).evaluate(facts));
+        expect(FALSE, compare("none", CONTAINS, 80).evaluate(facts));
+
+        // Bad comparisons stay unknown under NOT and carry a different reason from missing data.
+        for (var bad : List.of(compare("level", EQUAL, "3"), compare("name", LESS, "Beginner"),
+                compare("scores", EQUAL, 70), compare("scores", CONTAINS, "70"), compare("level", CONTAINS, 3),
+                every("level", EQUAL, 3))) {
+            expect(UNKNOWN, not(bad).evaluate(facts));
+            expect(Reason.TYPE_MISMATCH, bad.explain(facts).getFirst().reason());
+        }
+        expect(Reason.MISSING, compare("absent", EQUAL, 1).explain(facts).getFirst().reason());
+
+        rejects(() -> new And(List.of()));
+        rejects(() -> new Or(List.of()));
+        rejects(() -> new Literal(null));
+        rejects(() -> new Literal(1.5));
+        rejects(() -> new Literal(List.of(List.of(1))));
+        rejects(() -> every("scores", CONTAINS, 1));
+    }
+
+    private static void explanations() {
+        var tree = or(compare("a", EQUAL, true), not(compare("b", EQUAL, true)));
+        var findings = tree.explain(new Facts(Map.of("a", true)));
+        // Explain visits b even though a already decides the OR.
+        expect(List.of(TRUE, TRUE, UNKNOWN, UNKNOWN), findings.stream().map(Finding::value).toList());
+        expect(List.of(0, 1, 1, 2), findings.stream().map(Finding::depth).toList());
+        expect(List.of(Reason.GROUP, Reason.COMPARED, Reason.GROUP, Reason.MISSING),
+                findings.stream().map(Finding::reason).toList());
+
+        // Known limit: each condition is judged alone, so "a or not a" is unknown when a is missing.
+        expect(UNKNOWN, or(compare("a", EQUAL, true), not(compare("a", EQUAL, true))).evaluate(new Facts(Map.of())));
+    }
+
+    private static Expression randomTree(Random random, int depth, List<String> names) {
+        if (depth == 0 || names.size() >= 6 || random.nextInt(4) == 0) {
+            names.add("x" + names.size());
+            return compare(names.getLast(), EQUAL, true);
+        }
+        if (random.nextInt(4) == 0) return not(randomTree(random, depth - 1, names));
+        var children = new ArrayList<Expression>();
+        for (int i = random.nextInt(1, 4); i > 0; i--) children.add(randomTree(random, depth - 1, names));
+        return random.nextBoolean() ? new And(children) : new Or(children);
+    }
+
+    /** Ordinary two-valued logic, written separately so it can check the real evaluator. */
+    private static boolean classical(Expression node, Map<String, Object> values) {
+        return switch (node) {
+            case And a -> a.children().stream().allMatch(c -> classical(c, values));
+            case Or o -> o.children().stream().anyMatch(c -> classical(c, values));
+            case Not n -> !classical(n.child(), values);
+            case Compare c -> (boolean) values.get(((Attribute) c.left()).name());
+            case Every e -> throw new AssertionError("Not generated");
+        };
+    }
+
+    /**
+     * Checks decision 1 by its definition. Fill the missing fields in every possible way.
+     * If every version agrees, that is the answer. If they disagree, the answer is unknown.
+     */
+    private static int unknownOnlyWhenItMatters() {
+        var random = new Random(9);
+        int cases = 20_000, unknown = 0;
+        for (int i = 0; i < cases; i++) {
+            var names = new ArrayList<String>();
+            var tree = randomTree(random, 4, names);
+            var known = new HashMap<String, Object>();
+            var missing = new ArrayList<String>();
+            for (var name : names) {
+                if (random.nextInt(3) == 0) missing.add(name); else known.put(name, random.nextBoolean());
+            }
+            boolean canBeTrue = false, canBeFalse = false;
+            for (int bits = 0; bits < 1 << missing.size(); bits++) {
+                var filled = new HashMap<>(known);
+                for (int m = 0; m < missing.size(); m++) filled.put(missing.get(m), (bits >> m & 1) == 1);
+                if (classical(tree, filled)) canBeTrue = true; else canBeFalse = true;
+            }
+            var expected = canBeTrue && canBeFalse ? UNKNOWN : canBeTrue ? TRUE : FALSE;
+            var facts = new Facts(known);
+            expect(expected, tree.evaluate(facts));
+            expect(expected, tree.explain(facts).getFirst().value());
+            if (expected == UNKNOWN) unknown++;
+        }
+        if (unknown < cases / 10 || unknown > cases * 9 / 10) throw new AssertionError("Unbalanced cases: " + unknown);
+        return cases;
+    }
+
+    private static void deepNesting() {
+        Expression tree = compare("a", EQUAL, true);
+        for (int i = 0; i < 100_000; i++) tree = not(tree);
+        expect(TRUE, tree.evaluate(new Facts(Map.of("a", true))));
+        expect(100_001, tree.explain(new Facts(Map.of("a", true))).size());
+    }
+
+    public static void main(String[] args) {
+        designDecisions();
+        comparisons();
+        explanations();
+        int cases = unknownOnlyWhenItMatters();
+        deepNesting();
+        System.out.println("PASS  Step 9 decisions, comparisons, " + cases + " random policies and 100000 nested groups");
+    }
+}

@@ -4,7 +4,25 @@
 
 Store policy expressions as JSONB. Keep an automatically derived relational index of references for dependency review. The JSONB is authoritative. The policy model has no fixed nesting depth. Reject empty logical groups when saving a policy, including a disabled policy. An editor can show unfinished work while the administrator edits.
 
-The first Java engine consumes rules written in Java. Storage, dependency extraction and expression validation are design decisions awaiting implementation.
+The [expression evaluator](../engine/src/main/java/accessgraph/Expression.java) runs policy conditions held as a tree of data. JSONB storage, dependency extraction and validation against attribute definitions await the database work.
+
+## Step 9 decisions: missing information
+
+Every comparison is true, false or unknown.
+
+| Situation | Result | Reason |
+| --- | --- | --- |
+| One part of a group is unknown | Unknown only if it could change the group's result. False decides an AND and true decides an OR. | An irrelevant gap should not block someone. |
+| NOT applied to unknown | Unknown | A missing record cannot become permission. |
+| "Every item" over an empty list | Unknown, reported as an empty list | Neither the rule nor its opposite can grant access from an empty list. |
+| "Contains" on an empty list | False | The list is known and the value is not in it. |
+| Values of different types, or ordering applied to text | Unknown, reported as a type mismatch | Saving should reject these. If one gets through, it cannot grant access. |
+
+The accepted cost of the first rule is that a policy can pass while some data is missing. Explain mode evaluates every condition, so it still shows the gap.
+
+Each condition is judged alone. "A or not A" is therefore unknown when A is missing, although it would be true either way.
+
+**Open:** the meaning of "any item" over an empty list. It is not implemented.
 
 ## Proposed relational keys
 
