@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="930" viewBox="0 0 1240 930" role="img" aria-labelledby="title desc">
+<title id="title">AccessGraph conceptual entity relationships</title>
+<desc id="desc">One simulated company per visitor. Users can join multiple departments and projects. Role assignments can apply company-wide or to a department or project. Resources can belong to multiple projects and policies. Text details in data-model.md.</desc>
+<rect width="1240" height="930" fill="#fff"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="34" y="41" text-anchor="start" font-size="19" font-weight="700" fill="#03695e">AccessGraph</text>
+<text x="1206" y="41" text-anchor="end" font-size="15" font-weight="700" fill="#466077">CONCEPTUAL ERD    /    DRAFT 02</text>
+<text x="34" y="83" text-anchor="start" font-size="32" font-weight="700" fill="#172e46">Relationships within one simulation</text>
+<rect x="26" y="109" width="1188" height="688" rx="16" fill="#fcfdfe" stroke="#c7d6e0" stroke-width="1.6"/>
+<rect x="79" y="147" width="228" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="193" y="183" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Role</text>
+<text x="193" y="210" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Project Lead</text>
+<rect x="465" y="147" width="310" height="80" rx="9" fill="#172e46" stroke="#172e46" stroke-width="1.6"/>
+<text x="620" y="183" text-anchor="middle" font-size="23" font-weight="700" fill="white">Role assignment</text>
+<text x="620" y="210" text-anchor="middle" font-size="17" font-weight="400" fill="#e0f0fa">One role, user and scope</text>
+<path d="M307 187 H465" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="386" y="177" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">defines</text>
+<text x="331" y="209" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">1</text>
+<text x="441" y="209" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<rect x="79" y="325" width="228" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="193" y="361" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Department</text>
+<text x="193" y="388" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Engineering</text>
+<rect x="500" y="325" width="240" height="80" rx="9" fill="#172e46" stroke="#172e46" stroke-width="1.6"/>
+<text x="620" y="361" text-anchor="middle" font-size="23" font-weight="700" fill="white">User</text>
+<text x="620" y="388" text-anchor="middle" font-size="17" font-weight="400" fill="#e0f0fa">Sally</text>
+<rect x="917" y="325" width="234" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="1034" y="361" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Project</text>
+<text x="1034" y="388" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Banana</text>
+<path d="M307 365 H500" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="403.5" y="355" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">direct membership</text>
+<text x="331" y="387" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="476" y="387" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<path d="M740 365 H917" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="828.5" y="355" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">membership</text>
+<text x="764" y="387" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="893" y="387" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<path d="M620 227 V325" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="635" y="281" text-anchor="start" font-size="17" font-weight="400" fill="#466077">held by</text>
+<text x="594" y="250" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="594" y="315" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">1</text>
+<path d="M500 227 V264 H193 V325" fill="none" stroke="#03695e" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<text x="345" y="254" text-anchor="middle" font-size="16" font-weight="400" fill="#03695e">department scope</text>
+<text x="480" y="249" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="168" y="315" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..1</text>
+<path d="M775 187 H1034 V325" fill="none" stroke="#03695e" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<text x="907" y="177" text-anchor="middle" font-size="16" font-weight="400" fill="#03695e">project scope</text>
+<text x="802" y="210" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="1008" y="315" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..1</text>
+<path d="M149 405 V465 H239 V405" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="124" y="429" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..1</text>
+<text x="263" y="429" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="193" y="488" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">parent / children</text>
+<rect x="917" y="516" width="234" height="80" rx="9" fill="#172e46" stroke="#172e46" stroke-width="1.6"/>
+<text x="1034" y="552" text-anchor="middle" font-size="23" font-weight="700" fill="white">Resource</text>
+<text x="1034" y="579" text-anchor="middle" font-size="17" font-weight="400" fill="#e0f0fa">Design document</text>
+<path d="M1034 405 V516" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="1049" y="465.5" text-anchor="start" font-size="17" font-weight="400" fill="#466077">linked to</text>
+<text x="1008" y="428" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="1008" y="506" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<rect x="500" y="516" width="240" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="620" y="552" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Access request</text>
+<text x="620" y="579" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Read the document</text>
+<path d="M620 405 V516" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="635" y="465.5" text-anchor="start" font-size="17" font-weight="400" fill="#466077">submits</text>
+<text x="594" y="428" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">1</text>
+<text x="594" y="506" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<path d="M740 556 H917" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="828.5" y="546" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">targets</text>
+<text x="764" y="578" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="893" y="578" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">1</text>
+<rect x="79" y="516" width="228" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="193" y="552" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Audit event</text>
+<text x="193" y="579" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Request submitted</text>
+<path d="M307 556 H500" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="403.5" y="546" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">records¹</text>
+<text x="331" y="578" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="476" y="578" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..1</text>
+<rect x="917" y="684" width="234" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="1034" y="720" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Policy</text>
+<text x="1034" y="747" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Department read grant</text>
+<path d="M1034 596 V684" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="1049" y="645" text-anchor="start" font-size="17" font-weight="400" fill="#466077">explicit link</text>
+<text x="1008" y="619" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<text x="1008" y="674" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">0..*</text>
+<rect x="500" y="684" width="240" height="80" rx="9" fill="#ecf5f3" stroke="#83bdb2" stroke-width="1.6"/>
+<text x="620" y="720" text-anchor="middle" font-size="23" font-weight="700" fill="#03695e">Condition</text>
+<text x="620" y="747" text-anchor="middle" font-size="17" font-weight="400" fill="#172e46">Department matches</text>
+<path d="M740 724 H917" fill="none" stroke="#466077" stroke-width="2" stroke-linejoin="round" />
+<text x="828.5" y="714" text-anchor="middle" font-size="17" font-weight="400" fill="#466077">part of¹</text>
+<text x="764" y="746" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">1..*</text>
+<text x="893" y="746" text-anchor="middle" font-size="17" font-weight="700" fill="#172e46">1</text>
+<text x="70" y="681" text-anchor="start" font-size="15" font-weight="700" fill="#92460c">RESOURCE OWNERSHIP</text>
+<text x="70" y="710" text-anchor="start" font-size="18" font-weight="400" fill="#172e46">User, department or project.</text>
+<text x="70" y="737" text-anchor="start" font-size="18" font-weight="600" fill="#92460c">Exactly one owner per resource.</text>
+<text x="34" y="833" text-anchor="start" font-size="18" font-weight="600" fill="#172e46">1 = exactly one      0..1 = optional      0..* = zero or more      1..* = one or more</text>
+<text x="34" y="865" text-anchor="start" font-size="17" font-weight="400" fill="#03695e">Dashed links show alternative scopes. A company-wide assignment uses neither. Policies can also match by attribute.</text>
+<text x="34" y="897" text-anchor="start" font-size="17" font-weight="400" fill="#466077">¹ Proposed links for requests, events and conditions. Department membership extends to ancestors by default.</text>
+</g>
+</svg>

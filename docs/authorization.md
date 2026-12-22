@@ -1,0 +1,59 @@
+# Authorization decisions and acceptance examples
+
+## Engine boundary
+
+The application assembles a consistent snapshot for the selected simulation containing employee and resource attributes, the requested action, context, policies and evaluation mode. Supply time as an input if a policy needs it. Preserve the distinction between a missing attribute and a known false value.
+
+The plain Java engine accepts the snapshot and returns a decision and an evaluation trace. It has no database, HTTP or web framework dependencies. The caller retrieves data and records results. For identical inputs and policy order, the decision and trace should be reproducible.
+
+Test the boundary separately. After Sally transfers departments, the next request must use her new department while retaining any unchanged project memberships. Replaying her earlier snapshot should still reproduce the earlier decision and explanation.
+
+## 1. Evaluate attributes
+
+Each request identifies an employee, an action, a resource and relevant context. Use attribute-based access control (ABAC). Departments, roles and project assignments can supply attributes. A relationship in the graph grants access only when a policy says it does.
+
+## 2. Apply mandatory requirements before grants
+
+Evaluate every relevant mandatory requirement. Report all failed requirements and distinguish them from missing information. An inapplicable rule has no effect. If missing information prevents deciding whether a mandatory restriction applies, treat it as indeterminate.
+
+Grant access only when all mandatory checks pass or are inapplicable and at least one grant succeeds. An indeterminate grant cannot establish permission on its own. An independent valid grant can still succeed. If no grant succeeds, deny the request.
+
+## 3. Keep the decision identical across modes
+
+| Behavior | Standard | Explain |
+| --- | --- | --- |
+| Mandatory checks | Evaluate all | Evaluate all |
+| Grant checks after a failed or indeterminate requirement | Skip | Evaluate all for diagnosis only |
+| Grant checks when requirements pass | Stop at the first permit | Evaluate all |
+| Decision | Apply the two-stage rule | Apply the same rule |
+
+A skipped check is different from a failed check. When a mandatory requirement blocks access, Explain mode must distinguish matching grants from effective permission.
+
+## 4. Derive the interface from company data
+
+The persona selector reads the current company’s employee records. Use the same policy engine to determine available screens, visible resources and allowed actions. Recheck the requested action in the application logic before carrying it out. Changing an employee’s attributes or a policy must take effect without editing interface code.
+
+Keep the persona switcher separate from simulated permissions so a visitor can always switch back. Anyone using the demo can select an administrator. Use fictional records only. Persona selection does not establish identity.
+
+## Acceptance examples
+
+These are acceptance targets. The first Java tests cover decision logic. Hierarchy, persistence and interface scenarios remain to be implemented. Use the same input and policy snapshot in both modes.
+
+| Scenario | Expected outcome |
+| --- | --- |
+| Two independent grants match and all requirements pass | Permit. Standard may stop at the first match. Explain shows both. |
+| One of those grants is removed | Permit through the remaining grant. |
+| No grant applies | Deny by default. |
+| One grant is indeterminate and a second grants access | Permit if mandatory requirements pass. |
+| A mandatory training record is missing and a grant matches | Deny. Report the missing record. |
+| Two requirements fail and a third is indeterminate | Deny. Report all three findings and distinguish their causes. |
+| Two employees have identical policy-relevant attributes but different names | For the same action, resource and context, they get the same result unless a policy explicitly distinguishes them. |
+| An administrator changes the selected employee’s job responsibilities | On the next evaluation, the interface and action reflect the new policies or attributes without a code change. |
+| Sally belongs only to Backend under Engineering. A grant requires Engineering membership. | The grant matches by inheritance. A grant requiring membership in sibling Hardware does not match. |
+| A mandatory Engineering training check applies to Sally through Backend. Her training record is missing. | Deny even if her independent project membership supplies a grant. |
+| Backend moves from Engineering to Operations. Sally has no other link to Engineering. | The next evaluation sees Operations instead of Engineering. Her project memberships are unchanged. |
+| Backend moves and Sally also belongs directly to Engineering. | Her direct membership remains. Explain mode can show that independent reason. |
+
+## Planned measurements
+
+Run both modes against identical, reproducible synthetic requests. Verify decision agreement before comparing evaluation counts, median latency and 95th-percentile latency. Measure engine evaluation time separately from end-to-end request time, which includes fetching the data. Record dataset size, policy count, hardware and test conditions alongside any reported results.

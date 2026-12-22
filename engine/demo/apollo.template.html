@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AccessGraph · Apollo access explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#172941;font:16px/1.5 system-ui,sans-serif}
+header{background:#11243c;color:#fff}header div,main{width:min(1030px,92%);margin:auto}
+header div,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header div{padding:19px 0}strong{font-size:20px;letter-spacing:-.6px}header small{color:#adc4dd}
+main{padding:38px 0}h1{font-size:clamp(25px,4vw,36px);margin:4px 0 10px;line-height:1.2;letter-spacing:-1px}
+p{margin:6px 0;color:#455b73}.grid{display:grid;grid-template-columns:2fr 3fr;gap:20px;margin:26px 0}
+section{background:white;border:1px solid #d8e0ea;border-radius:18px;padding:clamp(17px,3vw,28px)}
+h2{font-size:19px;margin:0}button,select{font:inherit;cursor:pointer;border:1px solid #ccd6e2;background:#fff;color:#174575;padding:7px 12px;border-radius:9px}
+button:hover,select:hover{background:#f1f6fb}button,select#mode{font-size:14px}
+label{display:block;margin:24px 0 9px;font-weight:600}#training{width:100%}
+.member{display:flex;gap:10px;align-items:center;font-weight:400;margin:14px 0}
+input{width:20px;height:20px;accent-color:#255dc0;margin:0}
+.eyebrow,h3{font-size:12px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#506480}
+h3{margin:23px 0 6px}.row{padding:12px 0;border-top:1px solid #e2e9f2}
+output{display:block;padding:17px 20px;background:#e1f6ed;color:#075844;border-radius:12px;margin-top:22px;min-height:114px}
+output.deny{background:#fff0ec;color:#992e22}output b{font-size:23px;display:block;margin-bottom:3px}
+.tag{font-size:14px;font-weight:600;color:#556882}.PASSED{color:#07644f}.FAILED,.UNKNOWN_CONDITION{color:#a03719}
+footer{color:#506480;font-size:14px}details{margin-top:16px;font-size:14px}summary{cursor:pointer;color:#235287}
+@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:24px 0}}
+</style>
+<header><div><strong>AccessGraph</strong><small>Access Explorer &nbsp; / &nbsp; Local prototype</small></div></header>
+<main>
+<div class="eyebrow">Project Apollo &nbsp; / &nbsp; Read request</div>
+<h1>Can Sally read Apollo Documentation?</h1>
+<p>Change Sally’s record and follow the checks. Switch modes to see which checks the engine can skip.</p>
+<div class="grid">
+<section>
+<div class="line"><h2>Sally’s record</h2><button id="reset">Reset</button></div>
+<label for="training">Required training</label>
+<select id="training"><option value="TRUE">Completed</option><option value="FALSE">Incomplete</option><option value="UNKNOWN">Record missing</option></select>
+<h3>Memberships</h3>
+<label class="member"><input type="checkbox" id="eng" checked>Engineering department</label>
+<label class="member"><input type="checkbox" id="apollo" checked>Project Apollo</label>
+<details open><summary>Try a transfer</summary><p>Remove Engineering. Then change training to Record missing. Which grant still matches? Can Sally read the document?</p></details>
+</section>
+<section>
+<div class="line"><h2>Decision trace</h2><select id="mode" aria-label="Evaluation mode"><option value="EXPLAIN">Explain</option><option value="STANDARD">Standard</option></select></div>
+<output id="result" aria-live="polite"><b id="decision"></b><span id="reason"></span></output>
+<h3>1 &nbsp; Mandatory requirement</h3>
+<div class="line row">Training completed<span class="tag" id="t"></span></div>
+<h3>2 &nbsp; Permission grants</h3>
+<div class="line row">Engineering membership<span class="tag" id="e"></span></div>
+<div class="line row">Apollo membership<span class="tag" id="p"></span></div>
+</section>
+</div>
+<footer>Fictional company · 12 employee records × 2 modes. This page displays results computed by the Java engine in advance. Changes stay in this tab.</footer>
+</main>
+<script>
+const traces = /*TRACES*/;
+const el = id => document.getElementById(id);
+function update(){
+ const key = [el('training').value,el('eng').checked?'TRUE':'FALSE',el('apollo').checked?'TRUE':'FALSE',el('mode').value].join('-');
+ const [decision,t,e,p] = traces[key];
+ const allowed = decision === 'PERMIT';
+ const hits = [e,p].filter(v=>v==='PASSED').length;
+ el('decision').textContent = allowed ? 'Permit' : 'Deny';
+ el('result').className = allowed ? '' : 'deny';
+ let message;
+ if(allowed) message = hits===2?'Training passed. Each membership independently grants access.':'Training passed. The '+(e==='PASSED'?'Engineering':'Apollo')+' grant gives Sally access.';
+ else if(t==='PASSED') message = 'Training passed, but no grant matches. Access is denied by default.';
+ else message = (t==='FAILED'?'Training is incomplete.':'The training record is missing.')+' '+(e==='SKIPPED'?'The engine skipped both grants.':hits?'Matching grants cannot override this requirement.':'Neither grant matches.');
+ el('reason').textContent = message;
+ for(const [id,state] of [['t',t],['e',e],['p',p]]){
+   el(id).className = 'tag '+state;
+   el(id).textContent = {PASSED:id==='t'?'Passed':'Matched',FAILED:id==='t'?'Failed':'No match',UNKNOWN_CONDITION:'Unknown',SKIPPED:'Skipped'}[state];
+ }
+}
+document.addEventListener('change',update);
+el('reset').onclick=()=>{el('training').value='TRUE';el('eng').checked=el('apollo').checked=true;el('mode').value='EXPLAIN';update()};
+update();
+</script>
+</html>
