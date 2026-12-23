@@ -42,6 +42,12 @@ Median and 95th percentile in milliseconds for one question to the running serve
 - **The mode makes no visible difference to a request.** At 1,000 policies the decision takes at most 2% of the time.
 - **Loading takes about three quarters of it at 1,000 policies.** Every request reads the whole company from the database, turns each policy from JSON into logic and checks it again.
 
+### What follows from it
+
+**Step 28 decision.** Every request keeps loading the company from the database. The alternative was to keep it in memory and reload it after each change. The few milliseconds it would save are not worth the trouble at the site's limit of 60 policies.
+
+The accepted cost is that requests get slower as a company grows. The alternative also carries a risk. If a reload were ever missed, someone could keep access that had been taken away. Measure again before raising the limit.
+
 ### How it was measured
 
 - **Policies.** [Synthetic ones](../app/src/test/java/accessgraph/company/SyntheticPolicies.java) shaped like those in the sample company. One in ten is required, and half are about another action. A [test](../app/src/test/java/accessgraph/company/SyntheticPoliciesTest.java) confirms that both modes decide the same and that each case checks exactly as many policies as intended.
