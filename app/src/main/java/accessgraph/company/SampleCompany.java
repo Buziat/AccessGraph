@@ -29,9 +29,9 @@ public final class SampleCompany {
             Map.of("banana", new Project("Banana", Optional.of("backend")),
                 "kiwi", new Project("Kiwi", Optional.of("backend")),
                 "hermes", new Project("Hermes", Optional.of("sales"))),
-            // Human Resources starts with two roles that open nothing by themselves. Manager and Lead do.
+            // Step 19. Until an administrator changes a list, only administrators give out roles.
             Map.of("administrator", new Role("Administrator", Set.of()),
-                "hr", new Role("Human Resources", Set.of("contributor", "software-engineer")),
+                "hr", new Role("Human Resources", Set.of()),
                 "software-engineer", new Role("Software Engineer", Set.of()), "manager", new Role("Manager", Set.of()),
                 "lead", new Role("Lead", Set.of()), "contributor", new Role("Contributor", Set.of())),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
@@ -101,7 +101,9 @@ public final class SampleCompany {
             new Rule("role-givers", "Some roles can give out other roles", Kind.GRANT, true, action(Company.ASSIGN_ROLES),
                 new AnyItem(new Attribute("user.roles"), new And(List.of(
                     new Compare(new ItemField("role"), IN, new Attribute("request.role_givers")),
-                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))));
+                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))),
+            new Rule("in-charge", "The nearest manager or lead approves new members", Kind.GRANT, true, action(Company.APPROVE_MEMBERS),
+                new Compare(new Attribute("user.id"), IN, new Attribute("request.in_charge"))));
     }
 
     private static Expression sensitivity(String level) {

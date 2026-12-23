@@ -120,9 +120,10 @@ class ApiTest {
 
     @Test
     void theInterfaceFollowsThePerson() throws Exception {
-        assertEquals("[\"assign_roles\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
+        assertEquals("[\"approve_members\",\"assign_roles\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
-        assertEquals("[]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"approve_members\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[]", send("GET", simulation + "/permissions", "hana", null).body().toString());
         // Empty brackets mean the document is visible and locked. The forecast is missing, not locked.
         assertEquals(List.of("api[read, approve]", "banana-plan[read, approve]", "handbook[read]", "hermes-budget[]",
                 "hermes-plan[read]", "manual[read, approve]", "prototype[]"), documents("sally"));
@@ -185,7 +186,7 @@ class ApiTest {
         assertEquals("DENY", decision("sally", "sally", "read", "prototype"));
         assertEquals("403", decision("sally", "omar", "read", "prototype"));
         assertEquals("PERMIT", decision("bob", "omar", "read", "prototype"));
-        expect(403, "GET", "/administration", "sally", null);
+        expect(403, "GET", "/administration", "hana", null);
         expect(200, "GET", "/administration", "bob", null);
     }
 
@@ -271,7 +272,7 @@ class ApiTest {
         expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
-        assertEquals("[\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"approve_members\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[\"contributor\",\"hr\",\"lead\",\"manager\",\"software-engineer\"]",
                 send("GET", simulation + "/administration", "sally", null).body().get("assignableRoles").toString());
     }
@@ -297,6 +298,9 @@ class ApiTest {
     /** Step 18. The list limits what she gives to anyone, so an accomplice does not help. */
     @Test
     void rolesAreGivenOutOnlyFromTheList() throws Exception {
+        // Until Bob changes the list, she gives out nothing.
+        expectChange(403, "maya", role("assign_role", "omar", "contributor", "project", "kiwi"));
+        letMayaGiveOut("contributor", "software-engineer");
         for (var person : List.of("maya", "omar")) {
             for (var id : List.of("manager", "lead", "hr")) expectChange(403, "maya", role("assign_role", person, id, "company", null));
             expectChange(204, "maya", role("assign_role", person, "contributor", "project", "kiwi"));
@@ -341,7 +345,9 @@ class ApiTest {
         // Omar would see three hidden documents. Bob is told, and Maya is told only that her preview is partial.
         var change = role("assign_role", "omar", "manager", "department", "sales");
         var complete = preview("bob", change).body();
-        assertEquals(3, complete.get("effects").size());
+        // The fourth effect is that he would approve new members of Sales and its project.
+        assertEquals(4, complete.get("effects").size());
+        assertEquals("[\"approve_members:Sales\",\"approve_members:Hermes\"]", complete.get("effects").get(0).get("gained").toString());
         assertEquals("false", complete.get("partial").toString());
         var partial = preview("maya", change).body();
         assertEquals("[]", partial.get("effects").toString());
@@ -353,7 +359,7 @@ class ApiTest {
 
         // The hidden effects shrink, and neither her token nor her confirmation gives that away.
         expectChange(204, "bob", "{\"type\":\"remove_document\",\"document\":\"forecast\"}");
-        assertEquals(2, preview("bob", change).body().get("effects").size());
+        assertEquals(3, preview("bob", change).body().get("effects").size());
         assertEquals(partial, preview("maya", change).body());
         assertEquals(204, confirm("maya", change, partial.get("token").stringValue()).status());
         // Project Hermes owns the plan, so managing Sales shows it to him and does not open it.
@@ -440,7 +446,7 @@ class ApiTest {
 
     @Test
     void peopleAreAddedChangedAndRemoved() throws Exception {
-        expectChange(204, "maya", person(null, "Zoë", "sales", "{\"training_completed\":true}"));
+        expectChange(204, "bob", person(null, "Zoë", "sales", "{\"training_completed\":true}"));
         String id = null;
         for (var p : send("GET", simulation + "/people", null, null).body())
             if (p.get("name").stringValue().equals("Zoë")) id = p.get("id").stringValue();
@@ -465,6 +471,89 @@ class ApiTest {
         expectChange(400, "maya", person(null, "New", "sales", "[]"));
     }
 
+    private static String joins(String person, String departments, String projects) {
+        return "{\"type\":\"save_person\",\"person\":\"" + person + "\",\"name\":\"Maya\",\"departments\":" + departments
+                + ",\"projects\":" + projects + ",\"attributes\":{\"training_completed\":true}}";
+    }
+
+    private static String answer(String type, String person, String placeType, String place) {
+        return "{\"type\":\"" + type + "\",\"employee\":\"" + person + "\",\"placeType\":\"" + placeType + "\",\"place\":\"" + place + "\"}";
+    }
+
+    /** What each person sees waiting, with a star when they can approve it. */
+    private List<String> requests(String viewAs) throws Exception {
+        var found = new ArrayList<String>();
+        for (var r : send("GET", simulation + "/administration", viewAs, null).body().get("requests"))
+            found.add(r.get("name").stringValue() + " " + r.get("placeName").stringValue() + " " + r.get("approvers")
+                    + (r.get("canApprove").booleanValue() ? "*" : ""));
+        return found;
+    }
+
+    /** Step 19. The way around the list of roles that Step 18 left open. */
+    @Test
+    void joiningNeedsTheNearestPersonInCharge() throws Exception {
+        var change = joins("maya", "[\"operations\",\"backend\"]", "[\"banana\",\"kiwi\",\"hermes\"]");
+        var shown = preview("maya", change).body();
+        assertEquals("[]", shown.get("effects").toString());
+        // Banana has a lead. Kiwi has none, so it falls to the manager of Backend, which runs it. Nobody manages Sales.
+        assertEquals("[{\"place\":\"Backend\",\"approvers\":[\"Omar\"]},{\"place\":\"Banana\",\"approvers\":[\"Sally\"]},"
+                + "{\"place\":\"Hermes\",\"approvers\":[]},{\"place\":\"Kiwi\",\"approvers\":[\"Omar\"]}]", shown.get("waiting").toString());
+        expectChange(204, "maya", change);
+        expectChange(204, "maya", change);
+        assertEquals(List.of("handbook[read]"), documents("maya"));
+        assertEquals(List.of("Maya Backend [\"Omar\"]", "Maya Banana [\"Sally\"]", "Maya Hermes []", "Maya Kiwi [\"Omar\"]"), requests("maya"));
+        assertEquals(List.of("Maya Backend [\"Omar\"]*", "Maya Kiwi [\"Omar\"]*"), requests("omar"));
+        assertEquals(List.of("Maya Banana [\"Sally\"]*"), requests("sally"));
+        assertEquals(4, requests("bob").size());
+        assertEquals("{}", send("GET", simulation + "/administration", "omar", null).body().get("people").toString());
+
+        // Neither the person who asked nor someone further up can approve.
+        for (var other : List.of("maya", "sally", "henry")) expectChange(403, other, answer("approve_join", "maya", "department", "backend"));
+        expectChange(403, "sally", answer("decline_join", "maya", "department", "backend"));
+        var refused = preview("sally", answer("approve_join", "maya", "department", "backend")).body();
+        assertEquals("sally may not approve new members of Backend", refused.get("message").stringValue());
+        assertTrue(refused.get("explanation").toString().contains("The nearest manager or lead approves new members"));
+
+        // Approving shows the effects first, like any other change. Then she is in.
+        var approve = answer("approve_join", "maya", "department", "backend");
+        assertTrue(preview("omar", approve).body().get("effects").toString().contains("API Design"));
+        expectChange(204, "omar", approve);
+        assertTrue(documents("maya").contains("api[read]"));
+        expectChange(409, "omar", approve);
+        // Omar declines, Maya takes one back, and an administrator can always answer.
+        expectChange(204, "omar", answer("decline_join", "maya", "project", "kiwi"));
+        expectChange(204, "maya", answer("decline_join", "maya", "project", "banana"));
+        expectChange(204, "bob", answer("approve_join", "maya", "project", "hermes"));
+        assertEquals(List.of(), requests("bob"));
+        assertEquals(List.of("api[read]", "banana-plan[]", "handbook[read]", "hermes-budget[]", "hermes-plan[read]", "manual[read]", "prototype[]"), documents("maya"));
+        // Leaving needs nobody.
+        expectChange(204, "maya", joins("maya", "[\"operations\"]", "[]"));
+        assertEquals(List.of("handbook[read]"), documents("maya"));
+        expectChange(400, "omar", answer("approve_join", "maya", "company", "backend"));
+    }
+
+    @Test
+    void requestsFollowTheCompany() throws Exception {
+        expectChange(204, "maya", joins("maya", "[\"backend\"]", "[]"));
+        // Leaving Operations took effect at once. Only joining waits.
+        assertEquals("[]", send("GET", simulation + "/profile", "maya", null).body().get("departments").toString());
+        // Without Omar, the nearest manager is Sally, two levels up. Without her training, only Bob is left.
+        expectChange(204, "bob", role("remove_role", "omar", "manager", "department", "backend"));
+        assertEquals(List.of("Maya Backend [\"Sally\"]*"), requests("sally"));
+        expectChange(204, "maya", "{\"type\":\"save_person\",\"person\":\"sally\",\"name\":\"Sally\",\"departments\":[\"engineering\"],"
+                + "\"projects\":[\"banana\",\"hermes\"],\"attributes\":{}}");
+        assertEquals(List.of("Maya Backend []"), requests("maya"));
+        expectChange(403, "sally", answer("approve_join", "maya", "department", "backend"));
+        // Bob adds her himself, which settles the request. Someone new can also wait, and removing them removes the request.
+        expectChange(204, "bob", joins("maya", "[\"backend\"]", "[]"));
+        assertEquals(List.of(), requests("bob"));
+        expectChange(204, "maya", person(null, "Zoë", "backend", "{}"));
+        assertEquals(List.of("Zoë Backend []*", "Zoë Hermes []*"), requests("bob"));
+        for (var p : send("GET", simulation + "/people", null, null).body())
+            if (p.get("name").stringValue().equals("Zoë")) expectChange(204, "maya", "{\"type\":\"remove_person\",\"person\":\"" + p.get("id").stringValue() + "\"}");
+        assertEquals(List.of(), requests("bob"));
+    }
+
     @Test
     void previewShowsTheEffectsAndSavesNothing() throws Exception {
         var shown = preview("bob", move("backend", "operations")).body();
@@ -480,8 +569,8 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        // Five other rights and each of the six roles.
-        assertEquals(11, promoted.get(0).get("gained").size());
+        // Five other rights, each of the six roles, and new members of nine departments and projects.
+        assertEquals(20, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");

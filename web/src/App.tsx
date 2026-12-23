@@ -5,6 +5,7 @@ import type { Check, Doc, Person, Profile, Result } from './api';
 import { describe, interpret } from './explain';
 
 const ADMINISTRATION: Record<string, string> = {
+  approve_members: 'Approve new members',
   assign_roles: 'Assign roles',
   edit_documents: 'Manage documents',
   edit_organization: 'Change departments',

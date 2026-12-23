@@ -32,6 +32,19 @@ export type DocumentDetails = {
   owner: string;
   projects: string[];
 };
+export type PlaceType = 'DEPARTMENT' | 'PROJECT';
+/** Waits for any one of the approvers, or for an administrator when there are none. */
+export type JoinRequest = {
+  employee: string;
+  name: string;
+  placeType: PlaceType;
+  place: string;
+  placeName: string;
+  requestedBy: string;
+  approvers: string[];
+  canApprove: boolean;
+  canTakeBack: boolean;
+};
 /** The parts of the company that this person needs for administration. A part they may not use is null. */
 export type Company = {
   departments: Record<string, { name: string; parent: string | null }>;
@@ -47,6 +60,8 @@ export type Company = {
   assignableRoles: string[];
   /** For each role, the roles its holders may give out. Leaves out the administrator role, which cannot be delegated. */
   delegations: Record<string, string[]> | null;
+  /** The requests this person can answer or made themselves. */
+  requests: JoinRequest[];
 };
 export type Change =
   | { type: 'move_department'; department: string; parent: string | null }
@@ -61,6 +76,7 @@ export type Change =
       projects: string[];
       attributes: Record<string, unknown>;
     }
+  | { type: 'approve_join' | 'decline_join'; employee: string; placeType: PlaceType; place: string }
   | { type: 'remove_person'; person: string }
   | {
       type: 'save_document';
@@ -82,8 +98,13 @@ export type Effect = {
   gained: string[];
   lost: string[];
 };
-/** Partial previews cover only documents that this person can see. */
-export type Preview = { effects: Effect[]; partial: boolean; token: string };
+/** Partial previews cover only documents that this person can see. Joining a waiting place needs approval first. */
+export type Preview = {
+  effects: Effect[];
+  waiting: { place: string; approvers: string[] }[];
+  partial: boolean;
+  token: string;
+};
 
 const STORAGE_KEY = 'accessgraph.simulation';
 

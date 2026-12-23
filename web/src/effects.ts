@@ -25,14 +25,22 @@ function list(words: string[], last: string): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)}`;
 }
 
-/** The server lists each role that someone may give out as an action of its own. */
+/** The server lists each role and each place as an action of its own. */
 const GIVE_ROLE = 'assign_role:';
+const APPROVE = 'approve_members:';
+
+const named = (actions: string[], prefix: string) => actions.filter((a) => a.startsWith(prefix)).map((a) => a.slice(prefix.length));
+
+/** Says who has to approve. Any one of them is enough. */
+export const approval = (approvers: string[]) => (approvers.length > 0 ? list(approvers, 'or') : 'an administrator');
 
 function sentences(start: string, last: string, actions: string[], subject: string): string[] {
-  const words = actions.filter((a) => !a.startsWith(GIVE_ROLE)).map((a) => VERBS[a] ?? a);
-  const roles = actions.filter((a) => a.startsWith(GIVE_ROLE)).map((a) => a.slice(GIVE_ROLE.length));
+  const words = actions.filter((a) => !a.includes(':')).map((a) => VERBS[a] ?? a);
+  const roles = named(actions, GIVE_ROLE);
+  const places = named(actions, APPROVE);
   const found = words.length > 0 ? [`${start} ${list(words, last)}${subject}`] : [];
   if (roles.length > 0) found.push(`${start} give out the ${roles.length === 1 ? 'role' : 'roles'} ${list(roles, last)}`);
+  if (places.length > 0) found.push(`${start} approve new members of ${list(places, last)}`);
   return found;
 }
 

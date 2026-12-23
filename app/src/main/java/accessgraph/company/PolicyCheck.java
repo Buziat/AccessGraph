@@ -64,6 +64,8 @@ final class PolicyCheck {
             entry("request.project", TEXT),
             // The roles whose holders may give out the role being assigned.
             entry("request.role_givers", Shape.listOf(TEXT)),
+            // The nearest people in charge of the department or project that someone would join.
+            entry("request.in_charge", Shape.listOf(TEXT)),
             entry("request.date", Shape.of(Type.DATE)));
 
     private final Map<String, AttributeDefinition> attributes;

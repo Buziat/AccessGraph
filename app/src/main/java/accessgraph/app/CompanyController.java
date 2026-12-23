@@ -2,6 +2,7 @@ package accessgraph.app;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -54,8 +55,8 @@ public class CompanyController {
     public record AttributeView(String label, Object value) {}
     public record Profile(String name, List<String> departments, List<String> projects, List<RoleView> roles,
                           List<AttributeView> attributes) {}
-    /** The role is needed only when the action is assigning roles. */
-    public record Question(String employee, String action, String resource, String project, String role, Mode mode) {}
+    /** The role is needed only for assigning roles, and the place only for approving members. */
+    public record Question(String employee, String action, String resource, String project, String role, Place place, Mode mode) {}
     /** The type says which change this is. A field that belongs to another type is an error. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes({
@@ -66,6 +67,8 @@ public class CompanyController {
         @JsonSubTypes.Type(value = PolicyBody.class, name = "save_policy"),
         @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy"),
         @JsonSubTypes.Type(value = PersonBody.class, name = "save_person"),
+        @JsonSubTypes.Type(value = ApproveBody.class, name = "approve_join"),
+        @JsonSubTypes.Type(value = DeclineBody.class, name = "decline_join"),
         @JsonSubTypes.Type(value = RemovePersonBody.class, name = "remove_person"),
         @JsonSubTypes.Type(value = DocumentBody.class, name = "save_document"),
         @JsonSubTypes.Type(value = RemoveDocumentBody.class, name = "remove_document")})
@@ -127,6 +130,14 @@ public class CompanyController {
         }
     }
 
+    public record ApproveBody(String employee, ScopeType placeType, String place) implements ChangeBody {
+        public Change toChange() { return new Change.ApproveJoin(employee, joins(employee, placeType, place)); }
+    }
+
+    public record DeclineBody(String employee, ScopeType placeType, String place) implements ChangeBody {
+        public Change toChange() { return new Change.DeclineJoin(employee, joins(employee, placeType, place)); }
+    }
+
     public record RemovePersonBody(String person) implements ChangeBody {
         public Change toChange() {
             needs(person, "person");
@@ -156,6 +167,12 @@ public class CompanyController {
     }
 
     public record Confirmation(ChangeBody change, String token) {}
+    /**
+     * A request that this person can answer or made themselves. It waits for any one of the approvers, or for an
+     * administrator when there are none.
+     */
+    public record JoinView(String employee, String name, ScopeType placeType, String place, String placeName, String requestedBy,
+                           List<String> approvers, boolean canApprove, boolean canTakeBack) {}
     public record PolicyView(String id, String name, Kind kind, boolean enabled) {}
     /** Roles need the right to assign them. Everything after them needs the right to edit people. */
     public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> departments, Set<String> projects,
@@ -167,7 +184,8 @@ public class CompanyController {
     public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
-                                 List<PolicyView> policies, List<String> assignableRoles, Map<String, Set<String>> delegations) {}
+                                 List<PolicyView> policies, List<String> assignableRoles, Map<String, Set<String>> delegations,
+                                 List<JoinView> requests) {}
     public record Problem(String message, Result explanation) {}
 
     private final CompanyStore store;
@@ -246,7 +264,8 @@ public class CompanyController {
                 && !company.mayAdminister(actor, "inspect_access", LocalDate.now()))
             throw new IllegalArgumentException("Unknown id " + question.resource());
         return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
-                Optional.ofNullable(question.project()), Optional.ofNullable(question.role()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
+                Optional.ofNullable(question.project()), Optional.ofNullable(question.role()),
+                Optional.ofNullable(question.place()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
     }
 
     /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
@@ -270,11 +289,20 @@ public class CompanyController {
             names.put(id, role.name());
             if (!id.equals(Company.ADMINISTRATOR)) delegations.put(id, role.assignable());
         });
+        var requests = company.joinRequests().stream().map(r -> new JoinView(r.employee(), company.employees().get(r.employee()).name(),
+                        r.place().type(), r.place().id(), company.nameOf(r.place()), company.employees().get(r.requestedBy()).name(),
+                        company.approvers(r.place(), today).stream().map(id -> company.employees().get(id).name()).toList(),
+                        company.mayApprove(actor, r.place(), today), r.requestedBy().equals(actor)))
+                .filter(r -> r.canApprove() || r.canTakeBack())
+                .sorted(Comparator.comparing(JoinView::name).thenComparing(JoinView::placeName).thenComparing(JoinView::employee)).toList();
+        // Someone who only answers requests needs none of the lists that fill the forms.
+        if (allowed.equals(List.of(Company.APPROVE_MEMBERS))) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
+                null, null, List.of(), List.of(), null, List.of(), null, requests);
         return new Administration(company.departments(), company.projects(), names, details,
                 people ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
                 Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
                         : company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(), r.enabled())).toList(),
-                company.assignableRoles(actor, today), policies ? delegations : null);
+                company.assignableRoles(actor, today), policies ? delegations : null, requests);
     }
 
     /** Shows who would gain or lose access. Saves nothing. */
@@ -297,6 +325,13 @@ public class CompanyController {
         needs(role, "role");
         needs(type, "scopeType");
         return new RoleAssignment(role, type, Optional.ofNullable(scope));
+    }
+
+    private static Place joins(String employee, ScopeType type, String place) {
+        needs(employee, "employee");
+        needs(type, "placeType");
+        needs(place, "place");
+        return new Place(type, place);
     }
 
     private static List<String> ids(List<String> values, String field) {

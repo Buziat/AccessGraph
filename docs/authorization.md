@@ -96,12 +96,12 @@ The accepted cost is that a limited administrator can give access without knowin
 
 ## 9. Limit which roles someone can give out
 
-**Step 18 decision.** Each role lists the roles its holders may give out and take away. An administrator edits the lists. In the sample company, Human Resources starts with Contributor and Software Engineer, which open nothing by themselves.
+**Step 18 decision.** Each role lists the roles its holders may give out and take away. An administrator edits the lists. Every list starts empty, so only administrators give out roles until one of them decides otherwise.
 
 | Alternative | Why it was not chosen |
 | --- | --- |
 | Nobody changes their own roles | Stops one person acting alone. Two people can give each other what they want. |
-| A second person approves each change | Slow for routine work. Two people working together could still approve each other. |
+| A second person approves each change | Slow for routine work. Two people working together could still approve each other. Step 19 brings approval back, tied to whoever is in charge instead of any second person. |
 
 - **The list covers everyone.** It limits what Maya gives to anyone, so an accomplice does not help.
 - **A policy uses the list.** The fact `request.role_givers` holds the roles that may give out the one being assigned. The default grant checks it, and a refusal can be explained like any other.
@@ -111,9 +111,30 @@ The accepted cost is that a limited administrator can give access without knowin
 
 The accepted cost is upkeep, and waiting for an administrator whenever a role is not on the list. A list also limits which role is given, not where. If Lead is on it, Maya can appoint a lead of any project, including herself.
 
-**Lists can chain.** If Human Resources may give out Lead, and Lead may give out Manager, Maya can make herself a company-wide Lead and then a Manager. The preview shows only the first link.
+**Lists can chain.** If Human Resources may give out Lead, and Lead may give out Manager, Maya can make herself a company-wide Lead and then a Manager. The preview shows only the first link. The Step 19 decision below closes this once it is built.
 
-**Open question.** Roles are not the only source of access. Maya can edit people, so she can add herself to Backend and Kiwi and then read their documents, including a restricted one. This needs a decision.
+## 10. Joining needs the nearest person in charge
+
+**Step 19 decision.** Membership gives access as well as roles do. Someone who edits people could add themselves to Backend and Kiwi and read a restricted document. Joining a department or project now waits until the nearest person in charge approves.
+
+| Joining | Who approves |
+| --- | --- |
+| A project | Its leads. With none, whoever is in charge of the department that runs it. |
+| A department | Its managers. With none, those of the closest department above it that has any. |
+| Neither has anyone | An administrator. |
+
+- **Any one of the nearest people is enough.** Someone further up cannot step in. An administrator always can.
+- **The rest of an edit is saved at once.** That includes a name, training and leaving a place. Only joining waits.
+- **No detour for someone who could approve anyway.** If they also may edit people, the person joins directly.
+- **The approver is worked out when they answer.** If the manager changes while a request waits, the new one decides.
+- **A policy makes the decision.** The fact `request.in_charge` holds the nearest people in charge. Requirements still apply, so a manager without training cannot approve, and an administrator must.
+- **Approving is a change like any other.** It has a preview, a confirmation and a check under the lock. The person who asked can take a request back.
+
+The accepted cost is waiting. A manager who is away blocks everyone who wants to join, unless an administrator steps in. The rule also trusts that manager alone. If Omar agrees with Maya, she gets into Backend, which is his to share.
+
+**Decided and not built yet.** Giving out roles also needs approval. Anyone who may give out roles can pass that right on, limited to the same roles or fewer. A right that can only shrink cannot chain into a stronger one.
+
+**Open questions.** Who approves a role, given that the person nearest to Manager of Backend may be the current manager of Backend? When someone loses the right to give out roles, what happens to the people they passed it on to? Someone who edits people can also record training, including their own.
 
 ## Acceptance examples
 

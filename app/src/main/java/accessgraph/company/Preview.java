@@ -5,11 +5,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Stream;
+import accessgraph.company.Company.JoinRequest;
 
 /**
  * Who would gain or lose access. The token identifies this change with exactly these effects. Confirming
@@ -18,10 +19,13 @@ import java.util.stream.Stream;
  * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
  * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
-public record Preview(List<Effect> effects, boolean partial, String token) {
-    /** The document is null when the effect concerns administering the company. Each role someone may give out is listed by name. */
+public record Preview(List<Effect> effects, List<Waiting> waiting, boolean partial, String token) {
+    /** The document is null when the effect concerns administering the company. Roles and places are listed by name. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
+
+    /** Someone would join this place only once one of these people approves. Empty means an administrator must. */
+    public record Waiting(String place, List<String> approvers) {}
 
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
     static Preview of(Change change, Company before, Company after, String actor, LocalDate date) {
@@ -42,7 +46,11 @@ public record Preview(List<Effect> effects, boolean partial, String token) {
                         access(before, employee, document, date), access(after, employee, document, date));
         }
         // The token covers only what is shown. Otherwise someone could test guesses about hidden effects against it.
-        return new Preview(List.copyOf(effects), partial, token(change, effects));
+        var waiting = after.joinRequests().stream().filter(r -> !before.joinRequests().contains(r)).map(JoinRequest::place)
+                .map(place -> new Waiting(after.nameOf(place), after.approvers(place, date).stream()
+                        .map(id -> after.employees().get(id).name()).toList()))
+                .sorted(Comparator.comparing(Waiting::place)).toList();
+        return new Preview(List.copyOf(effects), waiting, partial, token(change, effects, waiting));
     }
 
     private static TreeSet<String> union(Set<String> before, Set<String> after) {
@@ -70,16 +78,20 @@ public record Preview(List<Effect> effects, boolean partial, String token) {
     private static List<String> administration(Company company, String employee, LocalDate date) {
         if (!company.employees().containsKey(employee)) return List.of();
         // "May assign roles" would hide the difference between giving out one harmless role and giving out all of them.
-        return Stream.concat(
-                Company.ADMINISTRATIVE_ACTIONS.stream().sorted().filter(a -> !a.equals(Company.ASSIGN_ROLES) && company.mayAdminister(employee, a, date)),
-                company.assignableRoles(employee, date).stream().map(role -> "assign_role:" + company.roles().get(role).name())).toList();
+        // The same goes for approving members.
+        var rights = new ArrayList<>(Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
+                .filter(a -> !a.equals(Company.ASSIGN_ROLES) && !a.equals(Company.APPROVE_MEMBERS))
+                .filter(a -> company.mayAdminister(employee, a, date)).toList());
+        for (var role : company.assignableRoles(employee, date)) rights.add("assign_role:" + company.roles().get(role).name());
+        for (var place : company.placesInCharge(employee, date)) rights.add("approve_members:" + company.nameOf(place));
+        return rights;
     }
 
     /** A fingerprint, not a secret. Permission is checked separately when the change is confirmed. */
-    private static String token(Change change, List<Effect> effects) {
+    private static String token(Change change, List<Effect> effects, List<Waiting> waiting) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest((change + "\n" + effects).getBytes(StandardCharsets.UTF_8)));
+                    .digest((change + "\n" + effects + "\n" + waiting).getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

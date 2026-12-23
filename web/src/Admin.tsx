@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
-import type { Change, Company, Preview, RoleAssignment } from './api';
-import { byPerson, summary } from './effects';
+import type { Change, Company, JoinRequest, Preview, RoleAssignment } from './api';
+import { approval, byPerson, summary } from './effects';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
 
@@ -35,6 +35,7 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
   const propose: Propose = (title, change) => setProposal({ title, change });
   return (
     <main className="admin">
+      <Requests requests={company.requests} propose={propose} />
       {permissions.includes('edit_organization') && <Departments company={company} propose={propose} />}
       {permissions.includes('edit_people') && <People company={company} propose={propose} />}
       {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
@@ -51,6 +52,53 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
         />
       )}
     </main>
+  );
+}
+
+/** People who are waiting to join a department or project. */
+function Requests({ requests, propose }: { requests: JoinRequest[]; propose: Propose }) {
+  const answer = (type: 'approve_join' | 'decline_join', r: JoinRequest): Change => ({
+    type,
+    employee: r.employee,
+    placeType: r.placeType,
+    place: r.place,
+  });
+  return (
+    <section aria-labelledby="requests">
+      <h2 id="requests">Requests to join</h2>
+      {requests.length === 0 && <p>Nothing is waiting.</p>}
+      <ul className="rows">
+        {requests.map((r) => {
+          const joining = `${r.name} joining ${r.placeName}`;
+          return (
+            <li key={`${r.employee} ${r.placeType} ${r.place}`}>
+              <span>
+                {joining}
+                <br />
+                <span className="detail">
+                  {r.canApprove ? `Asked by ${r.requestedBy}` : `Waiting for ${approval(r.approvers)}`}
+                </span>
+              </span>
+              <span className="answers">
+                {r.canApprove && (
+                  <button aria-label={`Approve ${joining}`} onClick={() => propose(`Approve ${joining}`, answer('approve_join', r))}>
+                    Approve
+                  </button>
+                )}
+                <button
+                  aria-label={`${r.canApprove ? 'Decline' : 'Take back'} ${joining}`}
+                  onClick={() =>
+                    propose(`${r.canApprove ? 'Decline' : 'Take back the request for'} ${joining}`, answer('decline_join', r))
+                  }
+                >
+                  {r.canApprove ? 'Decline' : 'Take back'}
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -366,6 +414,11 @@ function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: ConfirmPr
       )}
       {!preview && !message && <p>Working out the effects…</p>}
       {preview && <p>{summary(preview)}</p>}
+      {preview?.waiting.map((w) => (
+        <p key={w.place} className="missing">
+          Joining {w.place} needs approval from {approval(w.approvers)}. Confirming sends the request.
+        </p>
+      ))}
       {preview?.partial && (
         <p className="missing">
           You may not inspect everyone’s access, so other effects are never shown to you. There may or may not be any.

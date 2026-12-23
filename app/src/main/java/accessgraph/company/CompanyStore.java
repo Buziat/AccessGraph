@@ -59,6 +59,7 @@ public class CompanyStore {
             for (var r : e.roles()) insert("role_assignments", simulation, assignment(id, r));
         });
         company.resources().forEach((id, r) -> saveDocument(simulation, id, r));
+        saveJoinRequests(simulation, company.joinRequests());
         for (var rule : company.rules()) savePolicy(simulation, rule);
     }
 
@@ -125,6 +126,15 @@ public class CompanyStore {
                 .param("attributes", AttributeJson.write(person.custom())).update();
         replaceLinks(simulation, "user_departments", "user_id", id, "department_id", person.departments());
         replaceLinks(simulation, "user_projects", "user_id", id, "project_id", person.projects());
+    }
+
+    /** Replaces every waiting request. There are few, and this way the saved ones cannot differ from the checked ones. */
+    @Transactional
+    public void saveJoinRequests(UUID simulation, Set<JoinRequest> requests) {
+        db.sql("DELETE FROM join_requests WHERE simulation_id = :s").param("s", simulation).update();
+        for (var r : requests) insert("join_requests", simulation, row("user_id", r.employee(), "requested_by", r.requestedBy(),
+                "department_id", r.place().type() == ScopeType.DEPARTMENT ? r.place().id() : null,
+                "project_id", r.place().type() == ScopeType.PROJECT ? r.place().id() : null));
     }
 
     @Transactional
@@ -244,7 +254,13 @@ public class CompanyStore {
                 .query((row, number) -> new Rule(row.getString("policy_id"), row.getString("name"),
                         Kind.valueOf(row.getString("kind").toUpperCase()), row.getBoolean("enabled"),
                         PolicyJson.read(row.getString("applies")), PolicyJson.read(row.getString("condition")))).list();
-        return new Company(departments, projects, roles, attributes, employees, resources, rules);
+        var requests = new HashSet<JoinRequest>();
+        db.sql("SELECT * FROM join_requests WHERE simulation_id = :s").param("s", simulation).query(row -> {
+            var department = row.getString("department_id");
+            requests.add(new JoinRequest(row.getString("user_id"), department != null ? new Place(ScopeType.DEPARTMENT, department)
+                    : new Place(ScopeType.PROJECT, row.getString("project_id")), row.getString("requested_by")));
+        });
+        return new Company(departments, projects, roles, attributes, employees, resources, rules, requests);
     }
 
     private interface RowReader<T> { T read(ResultSet row) throws SQLException; }

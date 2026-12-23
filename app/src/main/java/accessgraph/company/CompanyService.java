@@ -70,11 +70,21 @@ public class CompanyService {
             case Change.DelegateRoles delegate -> store.delegateRoles(simulation, delegate.role(), new HashSet<>(delegate.assignable()));
             case Change.SavePolicy save -> store.savePolicy(simulation, save.rule());
             case Change.EnablePolicy enable -> store.savePolicy(simulation, enable.changed(company));
-            case Change.SavePerson save -> store.savePerson(simulation, save.person().orElseGet(CompanyService::newId), save.changed(company));
+            case Change.SavePerson save -> {
+                var id = save.person().orElseGet(CompanyService::newId);
+                savePerson(simulation, id, save.saveAs(id, company, actor, LocalDate.now()));
+            }
+            case Change.ApproveJoin approve -> savePerson(simulation, approve.employee(), company.approveJoin(approve.employee(), approve.joins()));
+            case Change.DeclineJoin decline -> savePerson(simulation, decline.employee(), company.declineJoin(decline.employee(), decline.joins()));
             case Change.RemovePerson remove -> store.removePerson(simulation, remove.person());
             case Change.SaveDocument save -> store.saveDocument(simulation, save.document().orElseGet(CompanyService::newId), save.changed());
             case Change.RemoveDocument remove -> store.removeDocument(simulation, remove.removed());
         }
+    }
+
+    private void savePerson(UUID simulation, String id, Company after) {
+        store.savePerson(simulation, id, after.employees().get(id));
+        store.saveJoinRequests(simulation, after.joinRequests());
     }
 
     private static String newId() { return UUID.randomUUID().toString(); }
@@ -82,7 +92,9 @@ public class CompanyService {
     /** Checks everything about a change and works out its effects. */
     private static Preview check(Company company, String actor, Change change) {
         var today = LocalDate.now();
-        require(company, actor, change.action(), change.assignedRole());
+        boolean takesBack = change instanceof Change.DeclineJoin decline && company.joinRequest(decline.employee(), decline.joins())
+                .filter(request -> request.requestedBy().equals(actor)).isPresent();
+        if (!takesBack) require(company, actor, change.action(), change.assignedRole(), change.place());
         // Someone with limited rights cannot edit a document they cannot see, or learn from the refusal that it exists.
         change.document().ifPresent(id -> {
             if (!company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))
@@ -97,17 +109,20 @@ public class CompanyService {
         };
         if (concernsAdministrator && !company.isAdministrator(actor))
             throw new IllegalStateException("Only an administrator can add or remove an administrator");
-        var after = change.applyTo(company);
+        var after = change.applyTo(company, actor, today);
         if (!after.hasAdministrator()) throw new IllegalStateException("The company needs at least one administrator");
         return Preview.of(change, company, after, actor, today);
     }
 
     /** Throws unless a policy or the protected administrator rule allows the action. */
-    public static void require(Company company, String actor, String action) { require(company, actor, action, Optional.empty()); }
+    public static void require(Company company, String actor, String action) {
+        require(company, actor, action, Optional.empty(), Optional.empty());
+    }
 
-    private static void require(Company company, String actor, String action, Optional<String> role) {
-        var result = company.decide(new Request(actor, action, Optional.empty(), Optional.empty(), role, LocalDate.now()), Mode.EXPLAIN);
+    private static void require(Company company, String actor, String action, Optional<String> role, Optional<Place> place) {
+        var result = company.decide(Request.administer(actor, action, role, place, LocalDate.now()), Mode.EXPLAIN);
         if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, role
-                .map(id -> "give out or take away the role " + company.roles().get(id).name()).orElse(action.replace('_', ' ')), result);
+                .map(id -> "give out or take away the role " + company.roles().get(id).name())
+                .or(() -> place.map(p -> "approve new members of " + company.nameOf(p))).orElse(action.replace('_', ' ')), result);
     }
 }

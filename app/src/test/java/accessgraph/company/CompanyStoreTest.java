@@ -53,7 +53,7 @@ class CompanyStoreTest {
     void delete() {
         store.delete(first);
         store.delete(second);
-        for (var table : List.of("departments", "users", "role_assignments", "role_delegations", "resources", "resource_projects",
+        for (var table : List.of("departments", "users", "role_assignments", "role_delegations", "join_requests", "resources", "resource_projects",
                 "policies", "policy_attribute_dependencies")) {
             assertEquals(0, db.sql("SELECT count(*) FROM " + table + " WHERE simulation_id IN (:ids)")
                     .param("ids", List.of(first, second)).query(Integer.class).single());
@@ -213,8 +213,17 @@ class CompanyStoreTest {
         var expected = sample.savePerson("henry", changed).savePerson("zed", added).saveDocument("api", plan).removeDocument("forecast");
         assertEquals(expected, load(first));
         databaseRejects("DELETE FROM users WHERE simulation_id = :s AND user_id = 'zed'");
+        // Hana waits for two places, and Sally asked for one of them. Removing Sally removes her request.
+        var waiting = expected.proposePerson("hana", new Employee("Hana", Set.of("hardware", "sales"), Set.of(), List.of(), Map.of()), "omar", SampleCompany.TODAY)
+                .proposePerson("hana", new Employee("Hana", Set.of("hardware"), Set.of("banana"), List.of(), Map.of()), "omar", SampleCompany.TODAY)
+                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of()), "sally", SampleCompany.TODAY);
+        assertEquals(3, waiting.joinRequests().size());
+        for (var id : List.of("hana", "omar")) store.savePerson(first, id, waiting.employees().get(id));
+        store.saveJoinRequests(first, waiting.joinRequests());
+        assertEquals(waiting, load(first));
         store.removePerson(first, "sally");
-        assertEquals(expected.removePerson("sally"), load(first));
+        assertEquals(waiting.removePerson("sally"), load(first));
+        assertEquals(2, load(first).joinRequests().size());
         assertEquals(sample, load(second));
     }
 
@@ -278,6 +287,10 @@ class CompanyStoreTest {
         databaseRejects("UPDATE projects SET department_id = 'missing' WHERE simulation_id = :s");
         databaseRejects("INSERT INTO role_delegations VALUES (:s, 'hr', 'administrator')");
         databaseRejects("INSERT INTO role_delegations VALUES (:s, 'hr', 'missing')");
+
+        databaseRejects("INSERT INTO join_requests VALUES (:s, 'hana', 'sales', 'kiwi', 'maya')");
+        databaseRejects("INSERT INTO join_requests VALUES (:s, 'hana', NULL, NULL, 'maya')");
+        databaseRejects("INSERT INTO join_requests VALUES (:s, 'hana', 'sales', NULL, 'maya'), (:s, 'hana', 'sales', NULL, 'omar')");
 
         // A department that exists only in the second simulation.
         db.sql("INSERT INTO departments (simulation_id, department_id, name) VALUES (:s, 'legal', 'Legal')")
