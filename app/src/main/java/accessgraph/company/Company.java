@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -29,7 +30,7 @@ import accessgraph.Facts;
  * One consistent snapshot of a fictional company. Turns a request into the facts that policies use.
  * Changes produce a new snapshot, so an earlier decision can always be replayed.
  */
-public record Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
+public record Company(String name, Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                       Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
                       Map<String, Resource> resources, List<Rule> rules, Set<Pending> pending) {
 
@@ -190,13 +191,14 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     }
 
     /** A company where no request is waiting. */
-    public Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
+    public Company(String name, Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                    Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
                    Map<String, Resource> resources, List<Rule> rules) {
-        this(departments, projects, roles, attributes, employees, resources, rules, Set.of());
+        this(name, departments, projects, roles, attributes, employees, resources, rules, Set.of());
     }
 
     public Company {
+        Objects.requireNonNull(name);
         departments = Map.copyOf(departments);
         projects = Map.copyOf(projects);
         roles = Map.copyOf(roles);
@@ -652,7 +654,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public Company savePerson(String id, Employee person) {
         var changed = new HashMap<>(employees);
         changed.put(id, person);
-        return new Company(departments, projects, roles, attributes, changed, resources, rules,
+        return new Company(name, departments, projects, roles, attributes, changed, resources, rules,
                 pending.stream().filter(r -> !r.employee().equals(id) || r.ask() instanceof Reading || !person.has(r.ask())).collect(Collectors.toSet()));
     }
 
@@ -717,7 +719,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     private Company withPending(List<Pending> changed) {
         if (changed.stream().map(r -> List.of(r.employee(), r.ask())).distinct().count() < changed.size())
             throw new IllegalArgumentException("Already requested");
-        return new Company(departments, projects, roles, attributes, employees, resources, rules, new HashSet<>(changed));
+        return new Company(name, departments, projects, roles, attributes, employees, resources, rules, new HashSet<>(changed));
     }
 
     public Company removePerson(String id) {
@@ -726,7 +728,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             throw new IllegalStateException("This person owns a document. Give it another owner first");
         var changed = new HashMap<>(employees);
         changed.remove(id);
-        return new Company(departments, projects, roles, attributes, changed, resources, rules,
+        return new Company(name, departments, projects, roles, attributes, changed, resources, rules,
                 pending.stream().filter(r -> !r.employee().equals(id) && !r.requestedBy().equals(id)).collect(Collectors.toSet()));
     }
 
@@ -734,14 +736,14 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public Company saveDocument(String id, Resource document) {
         var changed = new HashMap<>(resources);
         changed.put(id, document);
-        return new Company(departments, projects, roles, attributes, employees, changed, rules, pending);
+        return new Company(name, departments, projects, roles, attributes, employees, changed, rules, pending);
     }
 
     public Company removeDocument(String id) {
         find(resources, id);
         var changed = new HashMap<>(resources);
         changed.remove(id);
-        return new Company(departments, projects, roles, attributes, updated(p -> {
+        return new Company(name, departments, projects, roles, attributes, updated(p -> {
             var exceptions = new HashMap<>(p.exceptions());
             exceptions.remove(id);
             return exceptions;
@@ -763,7 +765,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         else changed.set(index, rule);
         boolean same = index >= 0 && rules.get(index).kind() == rule.kind() && rules.get(index).applies().equals(rule.applies())
                 && rules.get(index).condition().equals(rule.condition());
-        return new Company(departments, projects, roles, attributes, same ? employees : updated(p -> p.exceptions().entrySet().stream()
+        return new Company(name, departments, projects, roles, attributes, same ? employees : updated(p -> p.exceptions().entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().stream().filter(id -> !id.equals(rule.id())).collect(Collectors.toSet())))),
                 resources, changed, pending);
     }
@@ -788,7 +790,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("A policy still uses a removed choice");
         }
-        return new Company(departments, projects, roles, changed, people((person, p) -> {
+        return new Company(name, departments, projects, roles, changed, people((person, p) -> {
             var mayRecord = new HashSet<>(p.mayRecord());
             if (recorders.contains(person)) mayRecord.add(id);
             else mayRecord.remove(id);
@@ -815,7 +817,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var gone = using.stream().map(Rule::id).collect(Collectors.toSet());
         var changed = new HashMap<>(attributes);
         changed.remove(id);
-        return new Company(departments, projects, roles, changed, people((person, p) -> {
+        return new Company(name, departments, projects, roles, changed, people((person, p) -> {
             var custom = new HashMap<>(p.custom());
             custom.remove(id);
             return new Employee(p.name(), p.departments(), p.projects(), p.roles(), custom, p.mayGive(), without(p.mayRecord(), Set.of(id)),
@@ -831,11 +833,17 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return employees.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> change.apply(e.getKey(), e.getValue())));
     }
 
+    /** Returns a new snapshot with another company name. No decision depends on it. */
+    public Company rename(String name) {
+        if (name.equals(this.name)) throw new IllegalArgumentException("Nothing would change");
+        return new Company(name, departments, projects, roles, attributes, employees, resources, rules, pending);
+    }
+
     /** Returns a new snapshot with one department under a different parent, or top level when empty. */
     public Company moveDepartment(String id, Optional<String> parent) {
         var changed = new HashMap<>(departments);
         changed.put(id, new Department(find(departments, id).name(), parent));
-        return new Company(changed, projects, roles, attributes, employees, resources, rules, pending);
+        return new Company(name, changed, projects, roles, attributes, employees, resources, rules, pending);
     }
 
     /** The department followed by each one above it. */

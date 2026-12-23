@@ -38,7 +38,7 @@ public final class OtherCompanies {
 
     /** One person and nothing else. */
     static Company tiny() {
-        return new Company(Map.of(), Map.of(), Map.of("administrator", "Administrator"), Map.of(),
+        return new Company("Zoe", Map.of(), Map.of(), Map.of("administrator", "Administrator"), Map.of(),
                 Map.of("zoe", new Employee("Zoe", Set.of(), Set.of(), List.of(ADMINISTRATOR), Map.of())), Map.of(), List.of());
     }
 
@@ -65,7 +65,7 @@ public final class OtherCompanies {
                 new Rule("dutch", "Dutch speakers read plans", Kind.GRANT, true, new And(List.of(action("read"), is("resource.type", "plan"))),
                         new Compare(new Literal("Dutch"), IN, new Attribute("user.custom.languages"))),
                 new Rule("old", "An old rule", Kind.GRANT, false, action("read"), new HasItems(new Literal(List.of(true)))));
-        return new Company(Map.of("wards", new Department("Wards", Optional.empty()), "pharmacy", new Department("Pharmacy", Optional.empty())),
+        return new Company("St. Ivo's Clinic", Map.of("wards", new Department("Wards", Optional.empty()), "pharmacy", new Department("Pharmacy", Optional.empty())),
                 Map.of("trial", new Project("Trial", Optional.empty())), Map.of("administrator", "Administrator", "chief", "Chief Physician", "nurse", "Nurse"), facts, people,
                 Map.of("stock", new Resource("Medicine Stock", "report", "restricted", OwnerType.DEPARTMENT, "pharmacy", Set.of()),
                         "rota", new Resource("Rota", "plan", "internal", OwnerType.DEPARTMENT, "wards", Set.of("trial")),
@@ -97,7 +97,7 @@ public final class OtherCompanies {
             documents.put("x" + i, new Resource(names.get(i), Company.DOCUMENT_TYPES.get(i % 5), Company.SENSITIVITIES.get(i % 3), i % 2 == 0 ? OwnerType.DEPARTMENT : OwnerType.PROJECT,
                     (i % 2 == 0 ? "d" : "p") + j, Set.of("p" + j)));
         }
-        return new Company(departments, projects, roles, facts, people, documents, rules(html, "f5"));
+        return new Company(names.get(0), departments, projects, roles, facts, people, documents, rules(html, "f5"));
     }
 
     /** As much as the site allows, and departments six levels deep. */
@@ -132,7 +132,7 @@ public final class OtherCompanies {
         var rules = rules("Course 0", "f0");
         for (int i = rules.size(); i < CompanyService.MAX_POLICIES; i++) rules.add(new Rule("extra-" + i, "Specialists " + i % 12 + " read department " + i % 24, Kind.GRANT, i % 7 != 0, action("read", "discover"),
                 new And(List.of(is("resource.owner", "d" + i % 24), new AnyItem(new Attribute("user.roles"), new Compare(new ItemField("role"), EQUAL, new Literal("r" + i % 12)))))));
-        return new Company(departments, projects, roles, facts, people, documents, rules);
+        return new Company("Largest Company", departments, projects, roles, facts, people, documents, rules);
     }
 
     /** The sample policies with another fact in place of training. */

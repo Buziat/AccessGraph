@@ -34,7 +34,7 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
     <main className="employees">
       <section aria-labelledby="company">
         <div className="hero">
-          <h2 id="company">Buziat Industries</h2>
+          <h2 id="company">{chart.name}</h2>
           <p>Click on an employee to see what they can view and change.</p>
         </div>
         <div className="chart">

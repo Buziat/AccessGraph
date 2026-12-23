@@ -19,7 +19,7 @@ public final class SampleCompany {
 
     public static Company create() {
         var trained = Map.<String, Object>of("training_completed", true);
-        return new Company(
+        return new Company("Buziat Industries",
             Map.of("engineering", new Department("Engineering", Optional.empty()),
                 "software", new Department("Software Engineering", Optional.of("engineering")),
                 "backend", new Department("Backend", Optional.of("software")),

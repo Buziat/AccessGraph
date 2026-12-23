@@ -185,7 +185,7 @@ class AccessMapTest {
             resources.put(id, new Resource(company.resources().get(id).name(), pick(Company.DOCUMENT_TYPES, random), pick(Company.SENSITIVITIES, random),
                     byProject ? OwnerType.PROJECT : OwnerType.DEPARTMENT, byProject ? used.iterator().next() : pick(departments, random), used));
         }
-        return new Company(company.departments(), company.projects(), company.roles(), company.attributes(), employees, resources, company.rules());
+        return new Company(company.name(), company.departments(), company.projects(), company.roles(), company.attributes(), employees, resources, company.rules());
     }
 
     private static <T> T pick(List<T> from, Random random) { return from.get(random.nextInt(from.size())); }

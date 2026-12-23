@@ -57,7 +57,7 @@ public class CompanyController {
     public record ChartRole(String name, ScopeType type, String scope) {}
     public record ChartPerson(String id, String name, Set<String> departments, Set<String> projects, List<ChartRole> roles) {}
     /** Counts only the policies that are switched on. */
-    public record Chart(Map<String, Department> departments, Map<String, Project> projects, List<ChartPerson> people, int documents, int policies) {}
+    public record Chart(String name, Map<String, Department> departments, Map<String, Project> projects, List<ChartPerson> people, int documents, int policies) {}
     /** The request is the one this person made to read it and nobody has answered yet, or null. */
     public record Document(String id, String name, String type, String sensitivity, List<Access> access, PendingView request) {}
     /** An exception in effect, with the required rules it goes past. */
@@ -75,6 +75,7 @@ public class CompanyController {
     /** The type says which change this is. A field that belongs to another type is an error. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes({
+        @JsonSubTypes.Type(value = RenameBody.class, name = "rename_company"),
         @JsonSubTypes.Type(value = MoveBody.class, name = "move_department"),
         @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
         @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
@@ -93,6 +94,13 @@ public class CompanyController {
         @JsonSubTypes.Type(value = DocumentBody.class, name = "save_document"),
         @JsonSubTypes.Type(value = RemoveDocumentBody.class, name = "remove_document")})
     public sealed interface ChangeBody { Change toChange(); }
+
+    public record RenameBody(String name) implements ChangeBody {
+        public Change toChange() {
+            needs(name, "name");
+            return new Change.RenameCompany(name);
+        }
+    }
 
     public record MoveBody(String department, String parent) implements ChangeBody {
         public Change toChange() {
@@ -248,7 +256,7 @@ public class CompanyController {
      * Assignable roles are the ones this person may give out, and recordable facts the ones they may record. The attributes
      * are the facts that they can use on some screen.
      */
-    public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
+    public record Administration(String name, Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
                                  List<PolicyView> policies, Map<String, String> documentNames, List<String> assignableRoles, List<String> recordableFacts,
@@ -278,7 +286,7 @@ public class CompanyController {
     @GetMapping("/{simulation}/chart")
     Chart chart(@PathVariable UUID simulation) {
         var company = store.load(simulation);
-        return new Chart(company.departments(), company.projects(), new TreeMap<>(company.employees()).entrySet().stream()
+        return new Chart(company.name(), company.departments(), company.projects(), new TreeMap<>(company.employees()).entrySet().stream()
                 .map(e -> new ChartPerson(e.getKey(), e.getValue().name(), e.getValue().departments(), e.getValue().projects(), e.getValue().roles().stream()
                         .map(r -> new ChartRole(company.roles().get(r.role()), r.type(), r.scope().orElse(null))).toList())).toList(),
                 company.resources().size(), (int) company.rules().stream().filter(Rule::enabled).count());
@@ -383,14 +391,14 @@ public class CompanyController {
                 .sorted(Comparator.comparing(PendingView::steppingIn).thenComparing(PendingView::text).thenComparing(PendingView::employee)).toList();
         // Someone who only answers requests needs none of the lists that fill the forms.
         var exceptions = exceptions(company, actor, today).stream().filter(e -> company.oversees(actor, e.document(), today)).toList();
-        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
+        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES).containsAll(allowed)) return new Administration(company.name(), Map.of(), Map.of(), Map.of(), Map.of(),
                 null, null, List.of(), List.of(), null, null, List.of(), List.of(), requests, exceptions);
         boolean policies = allowed.contains("edit_policies");
         var attributes = new TreeMap<>(company.attributes());
         if (!policies && !facts) attributes.keySet().retainAll(recordable);
         var names = new TreeMap<String, String>();
         documents.forEach((id, document) -> names.put(id, document.name()));
-        return new Administration(company.departments(), company.projects(), company.roles(), details,
+        return new Administration(company.name(), company.departments(), company.projects(), company.roles(), details,
                 people || policies || facts ? attributes : null, allowed.contains("edit_documents") ? documents : null,
                 Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
                         : company.rules().stream().map(r -> new PolicyView(r.id(), r.enabled(), PolicyText.of(r, company, documents.keySet()))).toList(),

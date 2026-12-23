@@ -9,7 +9,7 @@ import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
 
 export type Proposal = { title: string; change: Change };
-export type Section = 'Departments' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests' | 'Exceptions';
+export type Section = 'Name' | 'Departments' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests' | 'Exceptions';
 type Props = {
   simulation: string;
   viewAs: string;
@@ -28,6 +28,7 @@ export const SECTIONS: { section: Section; text: string; needs?: string[] }[] = 
   { section: 'Documents', text: 'Manage documents', needs: ['edit_documents'] },
   { section: 'Policies', text: 'Policies', needs: ['edit_policies'] },
   { section: 'Facts', text: 'Facts about people', needs: ['define_facts'] },
+  { section: 'Name', text: 'Company name', needs: ['edit_organization'] },
 ];
 
 /** The controls for one part of the company. */
@@ -41,6 +42,7 @@ export function Admin({ simulation, viewAs, company, permissions, section, onCha
         {(section === 'Requests' || section === 'Exceptions') && company.exceptions.length > 0 && (
           <Exceptions exceptions={company.exceptions} propose={propose} alone={section === 'Exceptions'} />
         )}
+        {section === 'Name' && <Name key={company.name} name={company.name} propose={propose} />}
         {section === 'Departments' && <Departments company={company} propose={propose} />}
         {section === 'People' && <People company={company} propose={propose} canEdit={permissions.includes('edit_people')} />}
         {section === 'Facts' && <Facts company={company} propose={propose} />}
@@ -152,6 +154,29 @@ function RequestList({ requests, propose }: { requests: PendingRequest[]; propos
         );
       })}
     </ul>
+  );
+}
+
+function Name({ name, propose }: { name: string; propose: Propose }) {
+  const [next, setNext] = useState(name);
+  return (
+    <section aria-labelledby="name">
+      <h2 id="name" className="unseen">
+        Company name
+      </h2>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          propose(`Rename the company to ${next.trim()}`, { type: 'rename_company', name: next });
+        }}
+      >
+        <label>
+          Name
+          <input value={next} required maxLength={100} onChange={(e) => setNext(e.target.value)} />
+        </label>
+        <button disabled={!next.trim() || next.trim() === name}>Preview</button>
+      </form>
+    </section>
   );
 }
 

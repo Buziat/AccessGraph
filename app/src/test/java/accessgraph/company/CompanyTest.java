@@ -35,7 +35,7 @@ class CompanyTest {
     private static Company with(Company base, String id, Employee employee) {
         var employees = new HashMap<>(base.employees());
         employees.put(id, employee);
-        return new Company(base.departments(), base.projects(), base.roles(), base.attributes(), employees,
+        return new Company(base.name(), base.departments(), base.projects(), base.roles(), base.attributes(), employees,
                 base.resources(), base.rules());
     }
 
@@ -83,7 +83,7 @@ class CompanyTest {
         check(PERMIT, company, request("sally", "approve", "api"));
 
         // A policy that needs less reach can compare the scope with the owner itself.
-        var exact = new Company(company.departments(), company.projects(), company.roles(), company.attributes(),
+        var exact = new Company(company.name(), company.departments(), company.projects(), company.roles(), company.attributes(),
                 company.employees(), company.resources(), List.of(new Rule("exact", "Exact department only", Kind.GRANT, true, new HasItems(new Attribute("user.roles")),
                         SampleCompany.role("manager", "department", EQUAL, new Attribute("resource.owner")))));
         check(DENY, exact, request("sally", "approve", "api"));
@@ -128,7 +128,7 @@ class CompanyTest {
         resources.put("banana-budget", new Resource("Banana Budget", "budget", "internal", OwnerType.PROJECT, "banana", Set.of("banana")));
         resources.put("kiwi-plan", new Resource("Kiwi Plan", "plan", "internal", OwnerType.PROJECT, "kiwi", Set.of("kiwi")));
         resources.put("hardware-notes", new Resource("Hardware Notes", "manual", "internal", OwnerType.DEPARTMENT, "hardware", Set.of()));
-        var example = with(new Company(company.departments(), company.projects(), company.roles(), company.attributes(),
+        var example = with(new Company(company.name(), company.departments(), company.projects(), company.roles(), company.attributes(),
                 company.employees(), resources, company.rules()), "sally", sally);
 
         // Outside Backend, including the sibling department Hardware.
@@ -145,7 +145,7 @@ class CompanyTest {
         assertEquals("hidden", visibility(example, "hana", "kiwi-plan"));
         assertEquals("locked", visibility(example.moveDepartment("hardware", Optional.of("backend")), "hana", "kiwi-plan"));
         // Whoever can use a document can see it, even when no policy mentions discovering.
-        var withoutDiscover = new Company(example.departments(), example.projects(), example.roles(), example.attributes(),
+        var withoutDiscover = new Company(example.name(), example.departments(), example.projects(), example.roles(), example.attributes(),
                 example.employees(), resources, example.rules().stream().filter(r -> !r.id().endsWith("discover")).toList());
         assertEquals("open", visibility(withoutDiscover, "sally", "api"));
         assertEquals("hidden", visibility(withoutDiscover, "sally", "kiwi-plan"));
@@ -237,7 +237,7 @@ class CompanyTest {
 
     @Test
     void invalidData() {
-        rejects(() -> new Company(company.departments(), Map.of("x", new Project("X", Optional.of("missing"))), company.roles(),
+        rejects(() -> new Company(company.name(), company.departments(), Map.of("x", new Project("X", Optional.of("missing"))), company.roles(),
                 company.attributes(), Map.of(), Map.of(), company.rules()));
         rejects(() -> company.moveDepartment("engineering", Optional.of("backend")));
         rejects(() -> company.moveDepartment("backend", Optional.of("backend")));
@@ -263,7 +263,7 @@ class CompanyTest {
         // A custom attribute cannot pose as a real department membership.
         var attributes = new HashMap<>(company.attributes());
         attributes.put("departments", new AttributeDefinition("Departments", Type.LIST, Optional.of(Type.STRING), List.of()));
-        var impostor = with(new Company(company.departments(), company.projects(), company.roles(), attributes,
+        var impostor = with(new Company(company.name(), company.departments(), company.projects(), company.roles(), attributes,
                 company.employees(), company.resources(), company.rules()), "eve",
                 new Employee("Eve", Set.of("sales"), Set.of(), List.of(),
                         Map.of("departments", List.of("backend"), "training_completed", true)));
@@ -290,7 +290,7 @@ class CompanyTest {
                 var manager = new Employee("Manager", Set.of(), Set.of(),
                         List.of(new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of(managed))),
                         Map.of("training_completed", true));
-                var generated = new Company(departments, Map.of(), company.roles(), company.attributes(),
+                var generated = new Company("Generated", departments, Map.of(), company.roles(), company.attributes(),
                         Map.of("m", manager), Map.of("r",
                         new Resource("R", "plan", "internal", OwnerType.DEPARTMENT, owner, Set.of())), company.rules());
                 var expected = isBelow(departments, managed, owner) ? PERMIT : DENY;

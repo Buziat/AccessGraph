@@ -26,7 +26,7 @@ final class SyntheticPolicies {
 
     static Company company(int count, Case which) {
         var sample = SampleCompany.create();
-        return new Company(sample.departments(), sample.projects(), sample.roles(), sample.attributes(), sample.employees(), sample.resources(), rules(count, which));
+        return new Company(sample.name(), sample.departments(), sample.projects(), sample.roles(), sample.attributes(), sample.employees(), sample.resources(), rules(count, which));
     }
 
     static Request request() { return SampleCompany.request("sally", "read", "api"); }

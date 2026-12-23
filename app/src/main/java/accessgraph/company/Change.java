@@ -39,6 +39,11 @@ public sealed interface Change {
     /** Returns the company as it would be afterwards. Nothing is saved. Throws if the change is invalid. */
     Company applyTo(Company company, Context context);
 
+    record RenameCompany(String name) implements Change {
+        public String action() { return "edit_organization"; }
+        public Company applyTo(Company company, Context context) { requireName(name); return company.rename(name.strip()); }
+    }
+
     /** The parent is empty when the department moves to the top level. */
     record MoveDepartment(String department, Optional<String> parent) implements Change {
         public String action() { return "edit_organization"; }

@@ -75,6 +75,7 @@ public class CompanyService {
             throw new IllegalStateException("This company has reached the demo's limit of " + MAX_HISTORY + " changes. Reset it to continue");
         var after = change.applyTo(company, new Change.Context(actor, LocalDate.now(), newId()));
         switch (change) {
+            case Change.RenameCompany rename -> store.rename(simulation, after.name());
             case Change.MoveDepartment move -> store.moveDepartment(simulation, move.department(), move.parent());
             case Change.AssignRole assign -> saveRole(simulation, assign.employee(), assign.role(), after);
             case Change.RemoveRole remove -> store.removeRole(simulation, remove.employee(), remove.role());

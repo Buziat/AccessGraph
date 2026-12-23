@@ -10,6 +10,7 @@ export type ChartPerson = {
   roles: { name: string; type: ScopeType; scope: string | null }[];
 };
 export type Chart = {
+  name: string;
   departments: Record<string, { name: string; parent: string | null }>;
   projects: Record<string, { name: string; department: string | null }>;
   people: ChartPerson[];
@@ -127,6 +128,7 @@ export type HistoryEvent = {
 };
 /** The parts of the company that this person needs for administration. A part they may not use is null. */
 export type Company = {
+  name: string;
   departments: Record<string, { name: string; parent: string | null }>;
   projects: Record<string, { name: string; department: string | null }>;
   roles: Record<string, string>;
@@ -159,6 +161,7 @@ export type Who = {
 export type Which = { type: 'ALL' | 'TYPE' | 'SENSITIVITY' | 'DOCUMENT'; value?: string };
 export type Change =
   | { type: 'write_policy'; only: boolean; who: Who; actions: string[]; documents: Which }
+  | { type: 'rename_company'; name: string }
   | { type: 'move_department'; department: string; parent: string | null }
   | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
   | { type: 'set_giving'; employee: string; roles: string[] }

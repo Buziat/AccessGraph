@@ -49,11 +49,11 @@ class PolicySentenceTest {
         people.put("lee", new Employee("Lee", Set.of("software", "sales"), Set.of("kiwi"), List.of(
                 new RoleAssignment("lead", ScopeType.COMPANY, Optional.empty()), new RoleAssignment("manager", ScopeType.PROJECT, Optional.of("hermes")),
                 new RoleAssignment("lead", ScopeType.DEPARTMENT, Optional.of("software"))), Map.of("training_completed", false)));
-        return new Company(base.departments(), base.projects(), base.roles(), facts, people, documents, base.rules());
+        return new Company(base.name(), base.departments(), base.projects(), base.roles(), facts, people, documents, base.rules());
     }
 
     private static Company with(Company base, List<Rule> rules) {
-        return new Company(base.departments(), base.projects(), base.roles(), base.attributes(), base.employees(), base.resources(), rules);
+        return new Company(base.name(), base.departments(), base.projects(), base.roles(), base.attributes(), base.employees(), base.resources(), rules);
     }
 
     private static List<Who> everyWho(Company company) {

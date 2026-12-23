@@ -172,6 +172,8 @@ h2 + button { margin-bottom: 0.75rem; }
 .admin label { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .admin form[hidden] { display: none; }
 .admin form { display: grid; gap: 0.65rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+/* Nothing visible comes before a form like this, so it needs no line above it. */
+.admin .unseen + form { margin-top: 0; padding-top: 0; border-top: 0; }
 .admin form > button { justify-self: end; }
 .admin form .actions { margin-top: 0.25rem; }
 .admin fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.5rem; margin: 0; padding: 0.5rem 0.75rem 0.65rem; border: 1px solid var(--line); border-radius: 12px; }

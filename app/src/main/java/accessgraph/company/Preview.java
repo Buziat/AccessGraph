@@ -91,7 +91,7 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {
         if (!rule.enabled() || rule.kind() != Kind.GRANT) return List.of();
         // On its own, the policy allows exactly what it was written to allow.
-        var alone = new Company(company.departments(), company.projects(), company.roles(), company.attributes(),
+        var alone = new Company(company.name(), company.departments(), company.projects(), company.roles(), company.attributes(),
                 company.employees(), company.resources(), List.of(rule));
         var people = new TreeMap<String, Set<String>>();
         for (var employee : company.employees().keySet()) for (var document : company.resources().keySet()) {

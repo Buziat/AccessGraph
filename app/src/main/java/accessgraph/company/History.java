@@ -30,6 +30,7 @@ public final class History {
 
     static List<Entry> between(Company before, Company after, boolean ownRequest) {
         var entries = new ArrayList<Entry>();
+        if (!before.name().equals(after.name())) other(entries, "Renamed the company from " + before.name() + " to " + after.name());
         for (var id : ids(before.departments(), after.departments())) {
             var now = after.departments().get(id);
             if (!now.equals(before.departments().get(id))) other(entries, "Moved " + now.name()

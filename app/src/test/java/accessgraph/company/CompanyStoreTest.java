@@ -81,7 +81,7 @@ class CompanyStoreTest {
         var ada = new Employee("Ada", Set.of(), Set.of(), List.of(), Map.of("training_completed", false,
                 "name", "2027-01-05", "limit", new BigDecimal("5000.25"), "hired", LocalDate.of(2027, 1, 5),
                 "level", "advanced", "expiry_dates", List.of(LocalDate.of(2027, 6, 1)), "skills", List.of()));
-        var company = new Company(sample.departments(), sample.projects(), sample.roles(), attributes,
+        var company = new Company(sample.name(), sample.departments(), sample.projects(), sample.roles(), attributes,
                 Map.of("ada", ada), Map.of(), sample.rules());
         var id = UUID.randomUUID();
         try {

@@ -86,6 +86,8 @@ class ApiTest {
         return "{\"type\":\"move_department\",\"department\":\"" + department + "\",\"parent\":\"" + parent + "\"}";
     }
 
+    private static String rename(String name) { return "{\"type\":\"rename_company\",\"name\":\"" + name + "\"}"; }
+
     private static String role(String type, String employee, String role, String scopeType, String scope) {
         return "{\"type\":\"" + type + "\",\"employee\":\"" + employee + "\",\"role\":\"" + role + "\",\"scopeType\":\"" + scopeType
                 + "\"" + (scope == null ? "" : ",\"scope\":\"" + scope + "\"") + "}";
@@ -143,6 +145,31 @@ class ApiTest {
         // Administering the company does not include reading its documents.
         assertEquals(List.of("handbook[read]"), documents("bob"));
         assertEquals(6, send("GET", simulation + "/people", null, null).body().size());
+    }
+
+    private String companyName() throws Exception { return send("GET", simulation + "/chart", null, null).body().get("name").stringValue(); }
+
+    @Test
+    void theCompanyCanBeRenamed() throws Exception {
+        assertEquals("Buziat Industries", companyName());
+        var other = startAnother();
+        // Spaces around the name are dropped, and other characters stay as they are.
+        assertEquals("[]", preview("visitor", rename("  Łódź & <b>Sons</b> 🚀 ")).body().get("effects").toString());
+        expectChange(204, "visitor", rename("  Łódź & <b>Sons</b> 🚀 "));
+        assertEquals("Łódź & <b>Sons</b> 🚀", companyName());
+        assertEquals("Buziat Industries", send("GET", other + "/chart", null, null).body().get("name").stringValue());
+        assertTrue(send("GET", simulation + "/history", "bob", null).body().toString().contains("Renamed the company from Buziat Industries to Łódź & <b>Sons</b> 🚀"));
+        // An administrator inside the company can do it too, and nobody else.
+        expectChange(204, "bob", rename("x".repeat(100)));
+        for (var person : List.of("sally", "omar", "maya", "hana", "henry")) expectChange(403, person, rename("Mine"));
+        for (var name : List.of("", "   ", "x".repeat(101), "x".repeat(100))) expectChange(400, "visitor", rename(name));
+        expectChange(400, "visitor", "{\"type\":\"rename_company\"}");
+        // Another change keeps the name.
+        expectChange(204, "visitor", move("backend", "operations"));
+        assertEquals("x".repeat(100), companyName());
+        assertEquals("x".repeat(100), send("GET", simulation + "/administration", "visitor", null).body().get("name").stringValue());
+        expect(204, "POST", "/reset", null, null);
+        assertEquals("Buziat Industries", companyName());
     }
 
     /** Asking about a hidden document must not reveal that it exists. */
@@ -1240,7 +1267,7 @@ class ApiTest {
         for (int i = documents.size(); i < 60; i++) documents.put("extra-" + i, sample.resources().get("handbook"));
         var id = UUID.randomUUID();
         started.add(id);
-        store.create(id, new Company(sample.departments(), sample.projects(), sample.roles(), sample.attributes(), sample.employees(), documents, sample.rules()));
+        store.create(id, new Company(sample.name(), sample.departments(), sample.projects(), sample.roles(), sample.attributes(), sample.employees(), documents, sample.rules()));
         simulation = "/" + id;
         var full = preview("bob", document(null, "One more", "public"));
         assertEquals(409, full.status());

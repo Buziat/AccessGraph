@@ -39,7 +39,7 @@ public class CompanyStore {
 
     @Transactional
     public void create(UUID simulation, Company company) {
-        insert("simulations", simulation, Map.of());
+        insert("simulations", simulation, row("name", company.name()));
         // A parent must exist before its children.
         company.departments().keySet().stream()
                 .sorted(Comparator.comparingInt(id -> company.departmentPath(id).size()))
@@ -95,6 +95,11 @@ public class CompanyStore {
 
     public int countHistory(UUID simulation) {
         return db.sql("SELECT count(*) FROM history WHERE simulation_id = :s").param("s", simulation).query(Integer.class).single();
+    }
+
+    @Transactional
+    public void rename(UUID simulation, String name) {
+        db.sql("UPDATE simulations SET name = :name WHERE simulation_id = :s").param("name", name).param("s", simulation).update();
     }
 
     /**
@@ -305,8 +310,8 @@ public class CompanyStore {
     }
 
     private Company read(UUID simulation) {
-        if (db.sql("SELECT simulation_id FROM simulations WHERE simulation_id = :s")
-                .param("s", simulation).query(UUID.class).optional().isEmpty()) throw unknown(simulation);
+        var name = db.sql("SELECT name FROM simulations WHERE simulation_id = :s")
+                .param("s", simulation).query(String.class).optional().orElseThrow(() -> unknown(simulation));
 
         var departments = map(simulation, "departments", "department_id", row -> new Department(
                 row.getString("name"), Optional.ofNullable(row.getString("parent_id"))));
@@ -362,7 +367,7 @@ public class CompanyStore {
                     : new Place(ScopeType.PROJECT, row.getString("project_id"));
             pending.add(new Pending(row.getString("user_id"), ask, row.getString("requested_by")));
         });
-        return new Company(departments, projects, roles, attributes, employees, resources, rules, pending);
+        return new Company(name, departments, projects, roles, attributes, employees, resources, rules, pending);
     }
 
     private static RoleAssignment role(ResultSet row) throws SQLException {
