@@ -16,8 +16,8 @@
   --quiet: light-dark(#4c5865, #b9c3ce);
   --accent: light-dark(#1d5fe0, #6ea0ff);
   --solid: #2563eb;
-  --good: light-dark(#0a7a45, #35d08a);
-  --bad: light-dark(#c62f36, #ff7a7f);
+  --good: light-dark(#08703f, #35d08a);
+  --bad: light-dark(#b4242b, #ff7a7f);
   --unknown: light-dark(#8a5a00, #f3b94d);
   font: 15px/1.5 Inter, system-ui, sans-serif;
   color: var(--text);
@@ -107,10 +107,13 @@ main.message > * + * { margin-top: 0.75rem; }
 }
 .avatar.large { width: 2.75rem; height: 2.75rem; font-size: 1.15rem; }
 .tag, .status, .outcome, .count { flex: none; white-space: nowrap; }
-.tag { padding: 0.1rem 0.5rem; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 1rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0; }
+.tag { padding: 0.1rem 0.5rem; color: light-dark(#1747b0, #a9c5ff); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 1rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0; }
 
 .detail { color: var(--quiet); font-size: 0.875rem; font-weight: normal; }
-.error { margin: 1rem 1.5rem; color: var(--bad); }
+.error { color: var(--bad); }
+.failed { display: grid; justify-items: start; gap: 0.75rem; }
+.waiting { min-height: 1.5rem; color: var(--quiet); }
+#root > .failed, #root > .waiting { justify-items: center; margin: 3rem 1.5rem; text-align: center; }
 
 dl > div { padding: 0.7rem 0; border-top: 1px solid var(--line); }
 dl > div:last-child { padding-bottom: 0; }
@@ -133,7 +136,7 @@ dd > span { display: block; font-size: 0.875rem; font-weight: 400; }
 }
 .document .name { font-weight: 600; }
 .document .detail::first-letter { text-transform: uppercase; }
-.document .status { grid-area: 1 / 2 / 3 / 3; align-self: center; padding: 0.2rem 0.7rem; font-size: 0.8125rem; font-weight: 600; color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); border-radius: 1rem; }
+.document .status { grid-area: 1 / 2 / 3 / 3; align-self: center; padding: 0.2rem 0.7rem; font-size: 0.8125rem; font-weight: 600; color: light-dark(#07552f, #35d08a); background: color-mix(in srgb, var(--good) 14%, transparent); border-radius: 1rem; }
 .document.locked .status { color: var(--text); background: var(--hover); }
 .document[aria-pressed='true'] { background: var(--raised); border-color: var(--accent); }
 

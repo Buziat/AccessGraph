@@ -229,6 +229,7 @@ public sealed interface Change {
             if (type == AttributeDefinition.Type.ENUMERATION && options.isEmpty()) throw new IllegalArgumentException("Add at least one choice");
             if (options.size() > 20 || Set.copyOf(options).size() < options.size() || options.stream().anyMatch(o -> o.isEmpty() || o.length() > 60))
                 throw new IllegalArgumentException("Use at most 20 different choices of 1 to 60 characters");
+            options.forEach(Change::requireVisible);
         }
 
         public String action() { return Company.DEFINE_FACTS; }
@@ -270,5 +271,14 @@ public sealed interface Change {
 
     private static void requireName(String name) {
         if (name.isBlank() || name.length() > 100) throw new IllegalArgumentException("A name needs 1 to 100 characters");
+        requireVisible(name);
+    }
+
+    /** Pasted text can contain characters that the database refuses, or that leave a name nobody can see. */
+    private static void requireVisible(String text) {
+        if (text.strip().codePoints().anyMatch(c -> Character.getType(c) == Character.CONTROL || Character.getType(c) == Character.SURROGATE))
+            throw new IllegalArgumentException("A name cannot contain control characters");
+        if (text.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.getType(c) == Character.FORMAT))
+            throw new IllegalArgumentException("A name needs a character that can be seen");
     }
 }

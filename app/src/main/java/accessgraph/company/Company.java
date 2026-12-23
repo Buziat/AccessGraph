@@ -879,7 +879,7 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         var inside = Stream.concat(departments.values().stream().filter(d -> d.parent().equals(Optional.of(place.id()))).map(Department::name),
                 projects.values().stream().filter(p -> p.department().equals(Optional.of(place.id()))).map(Project::name)).sorted().toList();
         if (place.type() == ScopeType.DEPARTMENT && !inside.isEmpty())
-            throw new IllegalStateException("Move or remove " + String.join(" and ", inside) + " first. " + (inside.size() == 1 ? "It is" : "They are") + " part of " + name);
+            throw new IllegalStateException("Move or remove " + Company.list(inside) + " first. " + (inside.size() == 1 ? "It is" : "They are") + " part of " + name);
         boolean owns = resources.values().stream().anyMatch(r -> r.owner().equals(place.id()) && r.ownerType().name().equals(place.type().name())
                 || place.type() == ScopeType.PROJECT && r.projects().contains(place.id()));
         if (owns) throw new IllegalStateException(name + " still has documents. Move or remove them first");
@@ -912,6 +912,12 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
             if (!path.add(next.get())) throw new IllegalArgumentException("Department cycle through " + next.get());
         }
         return new ArrayList<>(path);
+    }
+
+    /** Such as "Backend, Kiwi and Sales". */
+    static String list(List<String> names) {
+        int last = names.size() - 1;
+        return last < 1 ? String.join("", names) : String.join(", ", names.subList(0, last)) + " and " + names.get(last);
     }
 
     private static <T> T find(Map<String, T> records, String id) {

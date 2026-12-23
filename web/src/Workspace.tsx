@@ -1,59 +1,43 @@
 import { useEffect, useState } from 'react';
 import { AccessMap } from './AccessMap';
 import { Admin, SECTIONS, type Section } from './Admin';
-import * as api from './api';
-import type { Company, Doc, Person, Profile } from './api';
+import type { Profile } from './api';
 import { Avatar } from './Avatar';
 import { Documents } from './Documents';
 import { Reset } from './Reset';
+import { ahead, history, map, report, useLatest, VISITOR, workspace } from './latest';
 import { CurrentAccess, History } from './Review';
+import { slug } from './route';
+import { Failed, Waiting } from './Status';
 
 /** Without an employee, this is for the visitor, who may change everything and has no documents of their own. */
-type Props = { simulation: string; employee?: string; loaded: number; onChanged: () => void; onGone?: () => void };
+type Props = {
+  simulation: string;
+  employee?: string;
+  /** The part of the menu to show, as in the address. */
+  page?: string;
+  onPage: (page: string) => void;
+  loaded: number;
+  onChanged: () => void;
+  onGone?: () => void;
+};
 type Page = 'view documents' | 'map' | 'access' | 'history' | Section;
 type Item = { page: Page; text: string; count?: number };
 
-/** Loaded together, so that the page never mixes two moments. The company is null for someone who can change nothing. */
-type View = { loaded: number; people: Person[]; profile: Profile | null; permissions: string[]; documents: Doc[]; company: Company | null };
-
-const VISITOR = 'visitor';
-
 /** One page with a menu of everything that this employee can view and change. */
-export function Workspace({ simulation, employee, loaded, onChanged, onGone }: Props) {
+export function Workspace({ simulation, employee, page, onPage, loaded, onChanged, onGone }: Props) {
   const viewAs = employee ?? VISITOR;
-  const [view, setView] = useState<View>();
-  const [page, setPage] = useState<Page>(employee ? 'view documents' : 'Departments');
+  const { data: view, loaded: shows, error, retry } = useLatest(workspace(simulation, viewAs), loaded);
   const [resetting, setResetting] = useState(false);
-  const [error, setError] = useState<string>();
-
+  // This person was removed, perhaps by themselves.
+  const gone = !!employee && !!view && !view.profile;
   useEffect(() => {
-    let current = true;
-    async function load() {
-      const people = await api.getPeople(simulation);
-      if (!current) return;
-      // This person was removed, perhaps by themselves.
-      if (employee && !people.some((p) => p.id === employee)) return onGone?.();
-      const [profile, permissions, documents] = await Promise.all([
-        employee ? api.getProfile(simulation, employee) : null,
-        api.getPermissions(simulation, viewAs),
-        employee ? api.getDocuments(simulation, employee) : [],
-      ]);
-      // Inspecting access is not a change, so on its own it needs none of this.
-      const company = permissions.some((p) => p !== 'inspect_access') ? await api.getCompany(simulation, viewAs) : null;
-      // Ignores a slow answer from before the latest change.
-      if (!current) return;
-      setView({ loaded, people, profile, permissions, documents, company });
-      setError(undefined);
-    }
-    load().catch((e: Error) => current && setError(e.message));
-    return () => {
-      current = false;
-    };
-    // onGone only leaves this page, so a new one is no reason to load again.
-  }, [simulation, employee, viewAs, loaded]);
+    if (gone) onGone?.();
+    // onGone only leaves this page, so a new one is no reason to leave again.
+  }, [gone]);
 
-  if (error) return <p className="error">{error}</p>;
-  if (!view) return null;
+  if (error) return <Failed message={error} onRetry={retry} />;
+  if (!view || shows === undefined || gone) return <Waiting />;
   const { people, profile, permissions, documents, company } = view;
 
   const inspects = permissions.includes('inspect_access');
@@ -78,19 +62,21 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
       }))
     : [];
   // A change can take away the page that someone is on.
-  const shown = [...canView, ...canChange].some((i) => i.page === page) ? page : (canView[0]?.page ?? 'Departments');
+  const shown = [...canView, ...canChange].find((i) => slug(i.page) === page)?.page ?? (employee ? 'view documents' : 'Departments');
+  const sources = { map: map(simulation, viewAs, viewAs), access: report(simulation, viewAs), history: history(simulation, viewAs) };
   const list = (items: Item[]) =>
     items.map(({ page, text, count }) => (
-      <button key={page} aria-pressed={page === shown} onClick={() => setPage(page)}>
+      <button key={page} aria-pressed={page === shown} {...(page in sources && ahead(sources[page as keyof typeof sources]))} onClick={() => onPage(slug(page))}>
         {text}
         {!!count && <span className="count">{count}</span>}
       </button>
     ));
-  const props = { simulation, viewAs, loaded: view.loaded, onChanged };
+  const props = { simulation, viewAs, loaded: shows, onChanged };
   return (
-    <main className={employee ? 'workspace' : 'workspace editing'} aria-busy={view.loaded !== loaded}>
+    <main className={employee ? 'workspace' : 'workspace editing'} aria-busy={shows !== loaded}>
       {!employee && <p className="note">This menu is outside the company simulation. No employee rules apply here.</p>}
       <section className="menu" aria-label={profile ? profile.name : 'Edit company'}>
+        {!profile && <h2 className="unseen">Edit company</h2>}
         {profile && (
           <div className="who">
             <Avatar name={profile.name} large />
@@ -117,7 +103,7 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
         {shown === 'access' && <CurrentAccess {...props} />}
         {shown === 'history' && <History {...props} />}
         {company && shown !== 'view documents' && shown !== 'map' && shown !== 'access' && shown !== 'history' && (
-          <Admin {...props} company={company} permissions={permissions} section={shown} />
+          <Admin key={shown} {...props} company={company} permissions={permissions} section={shown} />
         )}
       </div>
     </main>

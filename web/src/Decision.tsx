@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import * as api from './api';
 import type { Result, Step } from './api';
 import { describe, interpret, isUnknown } from './explain';
+import { Failed, Waiting } from './Status';
 
 /** The employee is whose access this is, and the name is theirs. */
 type Props = { simulation: string; viewAs: string; employee: string; name: string; document: string; access: api.Access };
@@ -10,6 +11,7 @@ type Props = { simulation: string; viewAs: string; employee: string; name: strin
 export function Decision({ simulation, viewAs, employee, name, document, access }: Props) {
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -20,10 +22,14 @@ export function Decision({ simulation, viewAs, employee, name, document, access 
     return () => {
       current = false;
     };
-  }, [simulation, viewAs, employee, document, access]);
+  }, [simulation, viewAs, employee, document, access, attempt]);
 
-  if (error) return <p className="error">{error}</p>;
-  if (!result) return null;
+  const retry = () => {
+    setError(undefined);
+    setAttempt(attempt + 1);
+  };
+  if (error) return <Failed message={error} onRetry={retry} />;
+  if (!result) return <Waiting />;
   const { administrator, reason, required, grants } = interpret(name, result);
   const permitted = result.decision === 'PERMIT';
   return (

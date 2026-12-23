@@ -165,11 +165,11 @@ public class CompanyService {
             for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask());
         for (var fact : change.recordedFacts(company)) {
             var result = company.decide(Request.record(actor, fact, today), Mode.EXPLAIN);
-            if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, "record “" + company.attributes().get(fact).label() + "”", company.explained(result, actor, today));
+            if (result.decision() != Decision.PERMIT) throw new AccessDenied(company.nameOf(actor), "record “" + company.attributes().get(fact).label() + "”", company.explained(result, actor, today));
         }
         if (change instanceof Change.RemoveFact(var fact)) {
             var active = company.rulesUsing(fact).stream().filter(Rule::enabled).map(r -> "“" + company.nameFor(r, actor, today) + "”").toList();
-            if (!active.isEmpty()) throw new IllegalStateException("Turn off " + String.join(" and ", active) + " first. " + (active.size() == 1 ? "It uses" : "They use") + " this fact");
+            if (!active.isEmpty()) throw new IllegalStateException("Turn off " + Company.list(active) + " first. " + (active.size() == 1 ? "It uses" : "They use") + " this fact");
         }
         if (change instanceof Change.EndException(var holder, var document) && !holder.equals(actor))
             require(company, actor, Company.APPROVE_ACCESS, Optional.empty(), Optional.of(new Reading(holder, document)));
@@ -205,7 +205,7 @@ public class CompanyService {
         // A place that never had a head may stay that way. One that has a head keeps one.
         var before = company.withoutHead();
         var vacant = after.withoutHead().stream().filter(place -> !before.contains(place)).map(after::nameOf).sorted().toList();
-        if (!vacant.isEmpty()) throw new IllegalStateException(String.join(" and ", vacant) + " would have nobody in charge. Make someone else "
+        if (!vacant.isEmpty()) throw new IllegalStateException(Company.list(vacant) + " would have nobody in charge. Make someone else "
                 + (vacant.size() == 1 ? "its head" : "their head") + " first");
         return Preview.of(change, company, after, actor, today);
     }
@@ -225,7 +225,7 @@ public class CompanyService {
 
     private static void require(Company company, String actor, String action, Optional<String> role, Optional<Ask> ask) {
         var result = company.decide(Request.administer(actor, action, role, ask, LocalDate.now()), Mode.EXPLAIN);
-        if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, role
+        if (result.decision() != Decision.PERMIT) throw new AccessDenied(company.nameOf(actor), role
                 .map(id -> "give out or take away the role " + company.roles().get(id))
                 .or(() -> ask.map(a -> switch (a) {
                     case Place place -> "approve new members of " + company.nameOf(place);

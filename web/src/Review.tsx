@@ -1,47 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Confirm, type Proposal } from './Admin';
 import * as api from './api';
 import type { Change, HistoryEvent, Report } from './api';
 import { approval, rights } from './effects';
+import { history, report, useLatest } from './latest';
+import { Failed, Waiting } from './Status';
 
 type Props = { simulation: string; viewAs: string; loaded: number; onChanged: () => void };
 
-/** Loads something again after every change. The old answer stays until the new one is there. */
-function useLatest<T>(load: () => Promise<T>, simulation: string, viewAs: string, loaded: number) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    let current = true;
-    load().then(
-      (d) => {
-        if (!current) return;
-        setData(d);
-        setError(undefined);
-      },
-      (e: Error) => current && setError(e.message),
-    );
-    return () => {
-      current = false;
-    };
-    // What to load depends only on these.
-  }, [simulation, viewAs, loaded]);
-  return { data, error, setError };
-}
-
 /** Shows what everyone holds. */
 export function CurrentAccess({ simulation, viewAs, loaded }: Omit<Props, 'onChanged'>) {
-  const { data, error } = useLatest(() => api.getReport(simulation, viewAs), simulation, viewAs, loaded);
-  if (error) return <p className="error">{error}</p>;
-  return <div className="review">{data && <Everyone report={data} />}</div>;
+  const { data, error, retry } = useLatest(report(simulation, viewAs), loaded);
+  if (error) return <Failed message={error} onRetry={retry} />;
+  if (!data) return <Waiting />;
+  return (
+    <div className="review">
+      <Everyone report={data} />
+    </div>
+  );
 }
 
 /** Shows how it came about. Undoing something is a normal change with its own preview. */
 export function History({ simulation, viewAs, loaded, onChanged }: Props) {
-  const { data, error, setError } = useLatest(() => api.getHistory(simulation, viewAs), simulation, viewAs, loaded);
+  const { data, error, setError, retry } = useLatest(history(simulation, viewAs), loaded);
   const [proposal, setProposal] = useState<Proposal>();
 
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return null;
+  if (error) return <Failed message={error} onRetry={retry} />;
+  if (!data) return <Waiting />;
 
   async function undo(event: HistoryEvent) {
     const { person, role, scopeType, scope } = event;
@@ -90,7 +75,8 @@ function Everyone({ report }: { report: Report }) {
       <h2 id="everyone" className="unseen">
         Current access
       </h2>
-      <div className="scroll">
+      {/* Can be focused, so that the arrow keys can scroll it. */}
+      <div className="scroll" role="region" aria-label="Table of everyone’s access" tabIndex={0}>
         <table>
           <thead>
             <tr>

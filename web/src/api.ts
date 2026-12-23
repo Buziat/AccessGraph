@@ -153,6 +153,8 @@ export type Company = {
   /** The exceptions this person can end. */
   exceptions: { employee: string; name: string; document: string; documentName: string; bypassed: string[] }[];
 };
+/** What a page opens with, from one moment. The profile is null for the visitor and for someone who no longer exists, the company for someone who can change nothing. */
+export type Workspace = { people: Person[]; profile: Profile | null; permissions: string[]; documents: Doc[]; company: Company | null };
 /** The stored logic of a policy, put into words by the server. */
 export type PolicyText = { name: string; kind: 'REQUIREMENT' | 'GRANT'; applies: string; condition: string };
 export type Who = {
@@ -230,6 +232,27 @@ export type Preview = {
 
 const STORAGE_KEY = 'accessgraph.simulation';
 
+/** Some browsers are set to refuse storage. The site then works until the page is closed. */
+const storage = {
+  get(): string | null {
+    try {
+      return localStorage.getItem(STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(simulation: string) {
+    try {
+      localStorage.setItem(STORAGE_KEY, simulation);
+    } catch {
+      // Nothing to do. A refresh starts a new company.
+    }
+  },
+};
+
+/** The company on this page, once it is open. */
+let opened: string | undefined;
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -240,19 +263,24 @@ async function send<T>(method: string, path: string, viewAs?: string, body?: unk
   const headers: Record<string, string> = {};
   if (viewAs) headers['View-As'] = viewAs;
   if (body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`/api/simulations${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await response.text();
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`/api/simulations${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    text = await response.text();
+  } catch {
+    throw new Error('The server could not be reached. Check your connection and try again.');
+  }
   if (!response.ok) {
-    let message = `The server answered with status ${response.status}`;
+    let message = 'The server could not answer. Try again in a moment.';
     try {
       message = JSON.parse(text).message ?? message;
     } catch {
       // Not every error has a JSON body.
     }
+    if (message.startsWith('Unknown id')) message = 'Something here no longer exists. Refresh the page to see what changed.';
+    // Unused companies are deleted, perhaps while this page stayed open. Loading the page again starts a new one.
+    if (response.status === 404 && opened && message === `Unknown simulation ${opened}`) location.reload();
     throw new ApiError(response.status, message);
   }
   return (text ? JSON.parse(text) : undefined) as T;
@@ -260,18 +288,18 @@ async function send<T>(method: string, path: string, viewAs?: string, body?: unk
 
 /** Returns to this browser's simulation, or starts a new one if there is none or the server no longer has it. */
 export async function openSimulation(): Promise<string> {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const saved = storage.get();
   if (saved) {
     try {
       await getPeople(saved);
-      return saved;
+      return (opened = saved);
     } catch (error) {
       if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 400)) throw error;
     }
   }
   const { simulation } = await send<{ simulation: string }>('POST', '');
-  localStorage.setItem(STORAGE_KEY, simulation);
-  return simulation;
+  storage.set(simulation);
+  return (opened = simulation);
 }
 
 export const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);
@@ -279,9 +307,7 @@ export const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);
 export const getChart = (id: string) => send<Chart>('GET', `/${id}/chart`);
 
 export const reset = (id: string) => send<void>('POST', `/${id}/reset`);
-export const getProfile = (id: string, viewAs: string) => send<Profile>('GET', `/${id}/profile`, viewAs);
-export const getPermissions = (id: string, viewAs: string) => send<string[]>('GET', `/${id}/permissions`, viewAs);
-export const getDocuments = (id: string, viewAs: string) => send<Doc[]>('GET', `/${id}/documents`, viewAs);
+export const getWorkspace = (id: string, viewAs: string) => send<Workspace>('GET', `/${id}/workspace`, viewAs);
 export const getCompany = (id: string, viewAs: string) => send<Company>('GET', `/${id}/administration`, viewAs);
 export const getReport = (id: string, viewAs: string) => send<Report>('GET', `/${id}/access`, viewAs);
 export const getHistory = (id: string, viewAs: string) => send<HistoryEvent[]>('GET', `/${id}/history`, viewAs);

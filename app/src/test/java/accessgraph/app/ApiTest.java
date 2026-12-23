@@ -276,7 +276,7 @@ class ApiTest {
         refused(400, "bob", place("project", apollo, "Apollo 2", null, null), "Nothing would change");
 
         // Whatever is inside has to go somewhere else first.
-        refused(409, "bob", removePlace("department", "engineering"), "Move or remove Hardware and Robotics and Software Engineering first. They are part of Engineering");
+        refused(409, "bob", removePlace("department", "engineering"), "Move or remove Hardware, Robotics and Software Engineering first. They are part of Engineering");
         refused(409, "bob", removePlace("department", "sales"), "Move or remove Hermes first. It is part of Sales");
         refused(409, "bob", removePlace("project", "kiwi"), "Kiwi still has documents. Move or remove them first");
         refused(409, "bob", removePlace("department", "operations"), "Operations still has documents. Move or remove them first");
@@ -559,7 +559,7 @@ class ApiTest {
             for (var id : List.of("manager", "hr", "administrator")) expectChange(403, "maya", role("assign_role", person, id, "company", null));
         expectChange(403, "maya", role("remove_role", "omar", "manager", "department", "backend"));
         var refused = preview("maya", role("assign_role", "maya", "manager", "department", "engineering")).body();
-        assertEquals("maya may not give out or take away the role Manager", refused.get("message").stringValue());
+        assertEquals("Maya may not give out or take away the role Manager", refused.get("message").stringValue());
         assertTrue(refused.get("explanation").toString().contains("\"name\":\"People give out the roles they were trusted with\",\"kind\":\"GRANT\",\"outcome\":\"FAILED\""));
         assertEquals("[\"contributor\",\"lead\"]", send("GET", simulation + "/administration", "maya", null).body().get("assignableRoles").toString());
 
@@ -902,7 +902,7 @@ class ApiTest {
         for (var other : List.of("maya", "henry", "hana")) expectChange(403, other, answer("approve", "maya", null, "department", "backend"));
         expectChange(403, "hana", answer("decline", "maya", null, "department", "backend"));
         var refused = preview("hana", answer("approve", "maya", null, "department", "backend")).body();
-        assertEquals("hana may not approve new members of Backend", refused.get("message").stringValue());
+        assertEquals("Hana may not approve new members of Backend", refused.get("message").stringValue());
         assertTrue(refused.get("explanation").toString().contains("The nearest manager or lead approves"));
 
         // Approving shows the effects first, like any other change. Then she is in.
@@ -1010,6 +1010,12 @@ class ApiTest {
         var trace = send("POST", simulation + "/decisions", "sally",
                 "{\"employee\":\"sally\",\"action\":\"read\",\"resource\":\"hermes-budget\",\"mode\":\"explain\"}").body().get("trace").toString();
         assertTrue(trace.contains("WAIVED") && trace.contains("Approved exception"), trace);
+
+        // Policies can still be added. The preview names whom the rules refuse, as it would without the exception.
+        var policy = preview("bob", sentence(false, "\"type\":\"EVERYONE\"", "\"read\",\"approve\"", "\"type\":\"DOCUMENT\",\"value\":\"hermes-budget\""));
+        assertEquals(200, policy.status(), policy.body().toString());
+        var blocked = policy.body().get("blocked").toString();
+        assertTrue(blocked.contains("Only project leads use budgets") && blocked.contains("Henry"), blocked);
 
         // It is listed for whoever can end it and in the overview, until someone does.
         assertEquals(1, send("GET", simulation + "/administration", "bob", null).body().get("exceptions").size());
@@ -1132,7 +1138,7 @@ class ApiTest {
         // Maya records training. She can neither record this nor see it, and what she saves leaves it alone.
         var refused = preview("maya", person("henry", "Henry", "sales", secret));
         assertEquals(403, refused.status());
-        assertEquals("maya may not record “Security clearance”", refused.body().get("message").stringValue());
+        assertEquals("Maya may not record “Security clearance”", refused.body().get("message").stringValue());
         expectChange(403, "maya", person("maya", "Maya", "operations", secret));
         expectChange(403, "maya", person(null, "Zoë", "sales", secret));
         expectChange(204, "hana", person("henry", "Henry", "sales", secret));
@@ -1359,6 +1365,23 @@ class ApiTest {
         assertEquals("PERMIT", decision("sally", "sally", "read", "hermes-budget"));
     }
 
+    /** One request instead of five must not show anyone more, or anything different. */
+    @Test
+    void aPageOpensWithTheSameAsItsParts() throws Exception {
+        for (var person : List.of("bob", "sally", "maya", "omar", "henry", "hana", "visitor")) {
+            var page = send("GET", simulation + "/workspace", person, null).body();
+            boolean visitor = person.equals("visitor");
+            for (var part : List.of("people", "permissions")) assertEquals(send("GET", simulation + "/" + part, person, null).body(), page.get(part), person + " " + part);
+            if (visitor) assertEquals("null []", page.get("profile") + " " + page.get("documents"));
+            else for (var part : List.of("profile", "documents")) assertEquals(send("GET", simulation + "/" + part, person, null).body(), page.get(part), person + " " + part);
+            if (page.get("permissions").isEmpty()) assertTrue(page.get("company").isNull(), person);
+            else assertEquals(send("GET", simulation + "/administration", person, null).body(), page.get("company"), person);
+        }
+        var nobody = send("GET", simulation + "/workspace", "nobody", null).body();
+        assertEquals("null [] [] null", nobody.get("profile") + " " + nobody.get("permissions") + " " + nobody.get("documents") + " " + nobody.get("company"));
+        assertEquals(404, send("GET", "/" + UUID.randomUUID() + "/workspace", "bob", null).status());
+    }
+
     /** The visitor does not work there, and the company still has to make sense afterwards. */
     @Test
     void theVisitorIsNotAnEmployee() throws Exception {
@@ -1520,6 +1543,31 @@ class ApiTest {
         assertEquals("nosniff", headers.firstValue("X-Content-Type-Options").orElse(""));
     }
 
+    /** The database refuses some of these, and the others would leave nothing to see or click. */
+    @Test
+    void namesCanBeStoredAndSeen() throws Exception {
+        for (var name : List.of("a\\u0000b", "a\\nb", "\\ud800", "\\u200b", "\\u00a0", " ", ""))
+            for (var change : List.of("{'type':'rename_company','name':'%s'}",
+                    "{'type':'save_person','name':'%s','departments':[],'projects':[],'attributes':{}}",
+                    "{'type':'save_place','placeType':'project','name':'%s','head':'sally'}",
+                    "{'type':'save_fact','label':'%s','valueType':'number','options':[],'recorders':[]}",
+                    "{'type':'save_fact','label':'Level','valueType':'enumeration','options':['%s'],'recorders':[]}",
+                    "{'type':'save_document','name':'%s','documentType':'plan','sensitivity':'internal','ownerType':'department','owner':'sales','projects':[]}"))
+                assertEquals(400, preview("bob", change.replace('\'', '"').formatted(name)).status(), name + " in " + change);
+        for (var name : List.of("李小龙", "👩‍🚀 Ada", "O’Brien"))
+            assertEquals(200, preview("bob", "{\"type\":\"rename_company\",\"name\":\"" + name + "\"}").status(), name);
+    }
+
+    /** A person who mistypes the address gets the first page, and a program still gets an error. */
+    @Test
+    void anUnknownAddressLeadsToTheFirstPage() throws Exception {
+        var address = URI.create("http://localhost:" + environment.getProperty("local.server.port") + "/nowhere");
+        var person = http.send(HttpRequest.newBuilder(address).header("Accept", "text/html,*/*;q=0.8").build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(302, person.statusCode());
+        assertTrue(person.headers().firstValue("Location").orElse("").endsWith("/"));
+        assertEquals(404, http.send(HttpRequest.newBuilder(address).build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
     @Test
     void badRequestsAreExplained() throws Exception {
         var typo = preview("bob", policy("typo", BLOCK_EVERYTHING.replace("training_completed", "trianing")));
@@ -1555,7 +1603,7 @@ class ApiTest {
             for (var path : List.of("/administration", "/access", "/history")) expect(200, "GET", path, "visitor", null);
             var today = LocalDate.now();
             for (var person : company.employees().keySet()) {
-                for (var path : List.of("/people", "/permissions", "/profile")) expect(200, "GET", path, person, null);
+                for (var path : List.of("/people", "/permissions", "/profile", "/workspace")) expect(200, "GET", path, person, null);
                 var documents = send("GET", simulation + "/documents", person, null);
                 assertEquals(200, documents.status(), entry.getKey() + " " + person);
                 var map = send("GET", simulation + "/map/" + person, person, null);

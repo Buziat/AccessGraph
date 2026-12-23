@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type SVGProps } from 'react';
-import * as api from './api';
 import type { AccessMap as Data, Person } from './api';
 import { Decision } from './Decision';
+import { map as mapOf, useLatest } from './latest';
 import { BOX, edges, layout, strongest, what, why, type Edge, type Line, type Tone, type Why } from './map';
+import { Failed, Waiting } from './Status';
 
 /** The people are the choices for whose map to show. Without any, this person sees only their own. */
 type Props = { simulation: string; viewAs: string; loaded: number; people: Person[] };
@@ -21,30 +22,16 @@ const LEGEND: { tone: Tone | 'none'; text: string }[] = [
 /** A map with one person in the middle and a line for every way they reach a document. */
 export function AccessMap({ simulation, viewAs, loaded, people }: Props) {
   const [chosen, setChosen] = useState(viewAs);
-  const [data, setData] = useState<Data>();
-  const [error, setError] = useState<string>();
   const [selected, setSelected] = useState<Selected>();
   // Resetting the company can remove the person whose map this is.
   const employee = people.some((p) => p.id === chosen) ? chosen : viewAs;
 
-  useEffect(() => {
-    let current = true;
-    api.getMap(simulation, viewAs, employee).then(
-      (map) => {
-        if (!current) return;
-        setData(map);
-        setSelected(undefined);
-        setError(undefined);
-      },
-      (e: Error) => current && setError(e.message),
-    );
-    return () => {
-      current = false;
-    };
-  }, [simulation, viewAs, employee, loaded]);
+  const { data, error, retry } = useLatest(mapOf(simulation, viewAs, employee), loaded);
+  // What was picked may not be on another map.
+  useEffect(() => setSelected(undefined), [data]);
 
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return null;
+  if (error) return <Failed message={error} onRetry={retry} />;
+  if (!data) return <Waiting />;
   return (
     <div className="map" aria-busy={data.employee !== employee}>
       <section aria-labelledby="map">

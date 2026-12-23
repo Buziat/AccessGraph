@@ -94,18 +94,20 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
 
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {
         if (!rule.enabled() || rule.kind() != Kind.GRANT) return List.of();
-        // On its own, the policy allows exactly what it was written to allow.
+        // On its own, the policy allows exactly what it was written to allow. An exception would allow more.
+        var people = new TreeMap<String, Employee>();
+        company.employees().forEach((id, person) -> people.put(id, person.withExceptions(Map.of())));
         var alone = new Company(company.name(), company.departments(), company.projects(), company.roles(), company.attributes(),
-                company.employees(), company.resources(), List.of(rule));
-        var people = new TreeMap<String, Set<String>>();
+                people, company.resources(), List.of(rule));
+        var refused = new TreeMap<String, Set<String>>();
         for (var employee : company.employees().keySet()) for (var document : company.resources().keySet()) {
             var has = access(company, employee, document, date);
             for (var action : Company.DOCUMENT_ACTIONS) if (!has.contains(action)) alone.allowed(employee, action, document, date)
                     .ifPresent(request -> company.decide(request, Mode.EXPLAIN).trace().stream()
                             .filter(c -> c.kind() == Kind.REQUIREMENT && AuthorizationEngine.blocks(c.outcome()))
-                            .forEach(c -> people.computeIfAbsent(c.name(), name -> new TreeSet<>()).add(employee)));
+                            .forEach(c -> refused.computeIfAbsent(c.name(), name -> new TreeSet<>()).add(employee)));
         }
-        return people.entrySet().stream().map(e -> new Blocked(e.getKey(),
+        return refused.entrySet().stream().map(e -> new Blocked(e.getKey(),
                 e.getValue().stream().map(id -> company.employees().get(id).name()).sorted().toList())).toList();
     }
 
