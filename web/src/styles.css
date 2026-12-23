@@ -53,7 +53,7 @@ header {
 header button { background: none; }
 header nav { justify-content: center; gap: 0.25rem; }
 header h1 button { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; }
-header nav button[aria-pressed='true'] { color: var(--text); background: var(--raised); }
+header button[aria-pressed='true'] { color: var(--text); background: var(--raised); }
 
 select, button, textarea, input:not([type='checkbox']) {
   font: inherit;
@@ -185,9 +185,6 @@ main.about { max-width: 64rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; }
 .cards li { padding: 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
 .cards h4 { margin: 0 0 0.35rem; font-size: 1.05rem; }
-.steps { counter-reset: step; }
-.steps li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; margin-bottom: 0.9rem; color: #fff; background: var(--solid); border-radius: 50%; font-weight: 700; }
-.about .note { margin-top: 2rem; text-align: center; }
 /* Each inner box is a little lighter than the one around it, so the nesting needs no more lines. */
 .chart { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
 .chart > .box { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 1.1rem; }

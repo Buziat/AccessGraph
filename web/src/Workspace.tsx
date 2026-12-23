@@ -5,6 +5,7 @@ import * as api from './api';
 import type { Company, Doc, Person, Profile } from './api';
 import { Avatar } from './Avatar';
 import { Documents } from './Documents';
+import { Reset } from './Reset';
 import { Review } from './Review';
 
 /** Without an employee, this is for the visitor, who may change everything and has no documents of their own. */
@@ -22,6 +23,7 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
   const viewAs = employee ?? VISITOR;
   const [view, setView] = useState<View>();
   const [page, setPage] = useState<Page>(employee ? 'view documents' : 'Departments');
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -60,8 +62,13 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
     ...(employee ? ([{ page: 'view documents', text: 'Documents' }, { page: 'map', text: 'Access map' }] satisfies Item[]) : []),
     ...(inspects ? [everyone] : []),
   ];
+  // Requests are for the employees to answer. The visitor can still end what came of one.
+  const sections = employee
+    ? SECTIONS
+    : SECTIONS.map((s): (typeof SECTIONS)[number] => (s.section === 'Requests' ? { section: 'Exceptions', text: 'Exceptions' } : s))
+        .filter((s) => s.section !== 'Exceptions' || !!company?.exceptions.length);
   const canChange: Item[] = company
-    ? SECTIONS.filter(({ needs }) => !needs || needs.some((p) => permissions.includes(p))).map(({ section, text }) => ({
+    ? sections.filter(({ needs }) => !needs || needs.some((p) => permissions.includes(p))).map(({ section, text }) => ({
         page: section,
         text,
         count: section === 'Requests' ? company.requests.length : 0,
@@ -93,8 +100,10 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
           {list(canChange)}
           {!employee && <h3>Overview</h3>}
           {!employee && list(canView)}
+          {!employee && <button onClick={() => setResetting(true)}>Reset company</button>}
         </nav>
       </section>
+      {resetting && <Reset simulation={simulation} onClose={() => setResetting(false)} onDone={onChanged} />}
       {profile && <ProfileCard profile={profile} />}
       <div className="content">
         {shown === 'view documents' && employee && profile && (

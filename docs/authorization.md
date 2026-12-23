@@ -281,6 +281,7 @@ The accepted cost is work and crowding. This is the largest screen, it has to ag
 
 - **The visitor is not an employee.** No policy is asked about them, they appear in no list of people, and they have no documents. The reserved name `visitor` in the `View-As` header stands for them. It adds no access that they did not have, because whoever holds a simulation’s id could already act as its administrator.
 - **Nothing waits for approval.** Someone who joins a project or gets a role from the visitor has it at once.
+- **Requests stay with the employees.** Edit company does not list them. Answering one is the job of whoever is in charge, on their own page. The visitor can end an exception that came of one.
 - **The change itself is the same.** It gets the same preview, needs the same confirmation and appears in the history under “Visitor”.
 - **The company still has to make sense.** It keeps at least one administrator, departments cannot form a circle, and the limits of the demo apply.
 

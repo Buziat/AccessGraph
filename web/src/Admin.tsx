@@ -9,7 +9,7 @@ import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
 
 export type Proposal = { title: string; change: Change };
-export type Section = 'Departments' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests';
+export type Section = 'Departments' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests' | 'Exceptions';
 type Props = {
   simulation: string;
   viewAs: string;
@@ -38,7 +38,7 @@ export function Admin({ simulation, viewAs, company, permissions, section, onCha
     <>
       <div className="admin panel">
         {section === 'Requests' && <Requests requests={company.requests} propose={propose} />}
-        {section === 'Requests' && company.exceptions.length > 0 && <Exceptions exceptions={company.exceptions} propose={propose} />}
+        {(section === 'Requests' || section === 'Exceptions') && company.exceptions.length > 0 && <Exceptions exceptions={company.exceptions} propose={propose} />}
         {section === 'Departments' && <Departments company={company} propose={propose} />}
         {section === 'People' && <People company={company} propose={propose} canEdit={permissions.includes('edit_people')} />}
         {section === 'Facts' && <Facts company={company} propose={propose} />}
