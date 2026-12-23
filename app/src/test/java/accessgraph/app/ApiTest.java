@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -87,7 +88,17 @@ class ApiTest {
     }
 
     private static String move(String department, String parent) {
-        return "{\"type\":\"move_department\",\"department\":\"" + department + "\",\"parent\":\"" + parent + "\"}";
+        var name = Map.of("backend", "Backend", "operations", "Operations").get(department);
+        return place("department", department, name, parent, null);
+    }
+
+    private static String place(String type, String id, String name, String parent, String head) {
+        return "{\"type\":\"save_place\",\"placeType\":\"" + type + "\",\"name\":\"" + name + "\"" + (id == null ? "" : ",\"place\":\"" + id + "\"")
+                + (parent == null ? "" : ",\"parent\":\"" + parent + "\"") + (head == null ? "" : ",\"head\":\"" + head + "\"") + "}";
+    }
+
+    private static String removePlace(String type, String id) {
+        return "{\"type\":\"remove_place\",\"placeType\":\"" + type + "\",\"place\":\"" + id + "\"}";
     }
 
     private static String rename(String name) { return "{\"type\":\"rename_company\",\"name\":\"" + name + "\"}"; }
@@ -222,6 +233,112 @@ class ApiTest {
         expectChange(204, "bob", person("henry", "Hank", "sales", "{}"));
         expectChange(204, "bob", role("assign_role", "henry", "manager", "department", "sales"));
         refusedWithoutHead("bob", role("remove_role", "henry", "manager", "department", "sales"), "Sales would have nobody in charge. Make someone else its head");
+    }
+
+    private void refused(int status, String viewAs, String change, String message) throws Exception {
+        var refused = preview(viewAs, change);
+        assertEquals(status + " " + message, refused.status() + " " + refused.body().get("message").stringValue());
+    }
+
+    private String placeCalled(String kind, String name) throws Exception {
+        for (var e : send("GET", simulation + "/chart", null, null).body().get(kind).properties()) if (e.getValue().get("name").stringValue().equals(name)) return e.getKey();
+        throw new AssertionError("No " + name);
+    }
+
+    @Test
+    void departmentsAndProjectsAreAddedChangedAndRemoved() throws Exception {
+        refused(400, "bob", place("department", null, "Robotics", "engineering", null), "Choose who is in charge first");
+        var shown = preview("visitor", place("department", null, " Robotics ", "engineering", "hana")).body();
+        assertEquals("[]", shown.get("waiting").toString());
+        assertTrue(shown.get("effects").toString().contains("\"name\":\"Hana\",\"document\":null,\"documentName\":null,\"gained\":[\"approve_members:Robotics\"]"), shown.toString());
+        expectChange(204, "visitor", place("department", null, " Robotics ", "engineering", "hana"));
+        assertEquals(List.of("Made Hana Manager of Robotics / Visitor *", "Added Hana to Robotics / Visitor", "Added the department Robotics under Engineering / Visitor"), history(""));
+        var robotics = placeCalled("departments", "Robotics");
+        // She is in charge at once, and she stays until someone else is.
+        expectChange(204, "maya", joins("maya", "[\"operations\",\"" + robotics + "\"]", "[]"));
+        assertEquals(List.of("Maya joining Robotics [\"Hana\"]*"), requests("hana"));
+        refusedWithoutHead("bob", role("remove_role", "hana", "manager", "department", robotics), "Robotics would have nobody in charge. Make someone else its head");
+
+        // A project works the same way. Its lead reads its documents, because they join it.
+        expectChange(204, "bob", place("project", null, "Apollo", robotics, "henry"));
+        var apollo = placeCalled("projects", "Apollo");
+        assertEquals("[\"Apollo\",\"Hermes\"]", send("GET", simulation + "/profile", "henry", null).body().get("projects").toString());
+
+        // A name belongs to one place, whatever its kind. Another name changes nobody's access.
+        for (var name : List.of("Backend", "bAnana")) refused(400, "bob", place("project", null, name, null, "henry"), "There is already a department or project called “" + name + "”");
+        assertEquals("[]", preview("bob", place("department", "backend", "Core", "software", null)).body().get("effects").toString());
+        expectChange(204, "bob", place("department", "backend", "Core", "software", null));
+        assertEquals("Renamed the department Backend to Core / Bob", history("").getFirst());
+        expectChange(204, "bob", place("project", apollo, "Apollo 2", "sales", null));
+        assertEquals(List.of("Moved Apollo 2 under Sales / Bob", "Renamed the project Apollo to Apollo 2 / Bob"), history("Apollo 2").subList(0, 2));
+        expectChange(204, "bob", place("project", apollo, "Apollo 2", null, null));
+        assertEquals("Moved Apollo 2 to the top level / Bob", history("").getFirst());
+        refused(400, "bob", place("project", apollo, "Apollo 2", null, null), "Nothing would change");
+
+        // Whatever is inside has to go somewhere else first.
+        refused(409, "bob", removePlace("department", "engineering"), "Move or remove Hardware and Robotics and Software Engineering first. They are part of Engineering");
+        refused(409, "bob", removePlace("department", "sales"), "Move or remove Hermes first. It is part of Sales");
+        refused(409, "bob", removePlace("project", "kiwi"), "Kiwi still has documents. Move or remove them first");
+        refused(409, "bob", removePlace("department", "operations"), "Operations still has documents. Move or remove them first");
+        // Its members, roles and requests go with it.
+        assertTrue(preview("bob", removePlace("department", robotics)).body().get("effects").toString().contains("\"lost\":[\"approve_members:Robotics\"]"));
+        expectChange(204, "bob", removePlace("department", robotics));
+        assertEquals(List.of("Dropped the request for Maya joining Robotics / Bob", "Took the role Manager of Robotics from Hana / Bob", "Took Hana out of Robotics / Bob", "Removed the department Robotics / Bob"), history("").subList(0, 4));
+        assertEquals("[\"Hardware\"]", send("GET", simulation + "/profile", "hana", null).body().get("departments").toString());
+        assertEquals(List.of(), requests("maya"));
+        expectChange(204, "bob", removePlace("project", apollo));
+        for (var gone : List.of(removePlace("project", apollo), removePlace("department", robotics), place("department", robotics, "Robotics", null, null),
+                place("company", null, "All", null, "hana"), removePlace("company", "all"), place("project", null, "X", "missing", "hana"), place("project", null, "X", null, "missing"),
+                place("project", null, "  ", null, "hana"), place("department", "software", "Software Engineering", "backend", null), place("project", "kiwi", "Kiwi", "backend", "hana")))
+            expectChange(400, "bob", gone);
+    }
+
+    @Test
+    void placesHaveLimits() throws Exception {
+        // Engineering, Software Engineering and Backend are three levels already.
+        var parent = "backend";
+        for (var name : List.of("Four", "Five", "Six")) {
+            expectChange(204, "bob", place("department", null, name, parent, "hana"));
+            parent = placeCalled("departments", name);
+        }
+        refused(409, "bob", place("department", null, "Seven", parent, "hana"), "The demo allows at most 6 departments inside each other");
+        refused(409, "bob", place("department", "engineering", "Engineering", "operations", null), "The demo allows at most 6 departments inside each other");
+        for (int i = 3; i < 15; i++) expectChange(204, "bob", place("project", null, "Project " + i, null, "hana"));
+        refused(409, "bob", place("project", null, "One more", null, "hana"), "The demo allows at most 15 projects");
+    }
+
+    /** Adding a department puts someone in charge, so it must not be a way around the approval that this takes. */
+    @Test
+    void addingAPlaceTakesTheRightToChooseItsHead() throws Exception {
+        for (var person : List.of("sally", "omar", "maya", "hana")) for (var change : List.of(place("department", null, "New", "backend", person), place("department", "backend", "New", null, null), removePlace("department", "hardware")))
+            expectChange(403, person, change);
+        for (var person : List.of("maya", "sally")) expectChange(204, "bob", policy(person, """
+                {"name": "PERSON edits places", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_organization"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "PERSON"}}}""".replace("PERSON", person)));
+        expectChange(204, "maya", place("department", "hardware", "Devices", "engineering", null));
+        var add = place("department", null, "Labs", "engineering", "maya");
+        expectChange(403, "maya", add);
+        letMayaGiveOut("manager", "lead");
+        refused(409, "maya", add, "Only Sally or an administrator can choose its head");
+        refused(409, "maya", place("department", null, "Labs", null, "maya"), "Only an administrator can choose its head");
+        refused(409, "maya", place("project", null, "Labs", "backend", "maya"), "Only Omar or an administrator can choose its head");
+        // Sally is above it, so she can.
+        expectChange(204, "bob", giving("sally", "manager"));
+        expectChange(204, "sally", add);
+    }
+
+    /** What Human Resources can do about Omar while everyone who could replace him is asleep. */
+    @Test
+    void clearingTrainingStopsAHeadAtOnce() throws Exception {
+        var leaving = "{\"type\":\"remove_person\",\"person\":\"omar\"}";
+        refusedWithoutHead("maya", leaving, "Backend and Kiwi would have nobody in charge. Make someone else their head");
+        assertEquals("PERMIT", decision("omar", "omar", "read", "api"));
+        expectChange(204, "maya", "{\"type\":\"save_person\",\"person\":\"omar\",\"name\":\"Omar\",\"departments\":[\"backend\"],\"projects\":[\"kiwi\"],\"attributes\":{\"training_completed\":null}}");
+        // He is still the head and can open nothing but the public handbook.
+        assertEquals(List.of("api[]", "banana-plan[]", "handbook[read]", "manual[]", "prototype[]"), documents("omar"));
+        assertEquals("[]", send("GET", simulation + "/permissions", "omar", null).body().toString());
+        assertEquals(Set.of(), store.load(UUID.fromString(simulation.substring(1))).withoutHead());
     }
 
     /** Asking about a hidden document must not reveal that it exists. */

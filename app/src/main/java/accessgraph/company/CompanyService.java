@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import accessgraph.AuthorizationEngine.Decision;
@@ -33,7 +35,7 @@ public class CompanyService {
     }
 
     /** Limits for a public demonstration on a small free server. A visitor who explores by hand will not reach them. */
-    static final int MAX_SIMULATIONS = 500, MAX_PEOPLE = 40, MAX_DOCUMENTS = 60, MAX_POLICIES = 60, MAX_FACTS = 20, MAX_HISTORY = 1000;
+    static final int MAX_SIMULATIONS = 500, MAX_DEPARTMENTS = 24, MAX_PROJECTS = 15, MAX_DEPTH = 6, MAX_PEOPLE = 40, MAX_DOCUMENTS = 60, MAX_POLICIES = 60, MAX_FACTS = 20, MAX_HISTORY = 1000;
 
     private final CompanyStore store;
 
@@ -76,7 +78,15 @@ public class CompanyService {
         var after = change.applyTo(company, new Change.Context(actor, LocalDate.now(), newId()));
         switch (change) {
             case Change.RenameCompany rename -> store.rename(simulation, after.name());
-            case Change.MoveDepartment move -> store.moveDepartment(simulation, move.department(), move.parent());
+            case Change.SavePlace save -> {
+                var place = after.places().filter(p -> save.id().map(id -> p.equals(new Place(save.type(), id))).orElse(!company.has(p))).findFirst().orElseThrow();
+                store.savePlace(simulation, place, after.nameOf(place), save.parent());
+                save.head().ifPresent(head -> {
+                    savePerson(simulation, head, after);
+                    store.assignRole(simulation, head, Company.headOf(place));
+                });
+            }
+            case Change.RemovePlace remove -> store.removePlace(simulation, remove.place(), after.pending());
             case Change.AssignRole assign -> saveRole(simulation, assign.employee(), assign.role(), after);
             case Change.RemoveRole remove -> store.removeRole(simulation, remove.employee(), remove.role());
             case Change.SetGiving set -> store.saveGiving(simulation, set.employee(), after.employees().get(set.employee()).mayGive());
@@ -177,6 +187,16 @@ public class CompanyService {
         if (concernsAdministrator && !company.isAdministrator(actor))
             throw new IllegalStateException("Only an administrator can add or remove an administrator");
         var after = change.applyTo(company, new Change.Context(actor, today, Change.NEW));
+        // Choosing a head gives out a role, so adding a place cannot be a way around the rules for that.
+        if (change instanceof Change.SavePlace save && save.head().isPresent()) {
+            var place = after.places().filter(p -> !company.has(p)).findFirst().orElseThrow();
+            var role = Company.headOf(place);
+            require(company, actor, Company.ASSIGN_ROLES, Optional.of(role.role()), Optional.empty());
+            if (!after.decidesAlone(actor, role, today)) throw new IllegalStateException("Only " + approvers(after, role, today) + " can choose its head");
+        }
+        limit("departments", MAX_DEPARTMENTS, company.departments().size(), after.departments().size());
+        limit("projects", MAX_PROJECTS, company.projects().size(), after.projects().size());
+        limit("departments inside each other", MAX_DEPTH, company.depth(), after.depth());
         limit("people", MAX_PEOPLE, company.employees().size(), after.employees().size());
         limit("documents", MAX_DOCUMENTS, company.resources().size(), after.resources().size());
         limit("policies", MAX_POLICIES, company.rules().size(), after.rules().size());
@@ -188,6 +208,10 @@ public class CompanyService {
         if (!vacant.isEmpty()) throw new IllegalStateException(String.join(" and ", vacant) + " would have nobody in charge. Make someone else "
                 + (vacant.size() == 1 ? "its head" : "their head") + " first");
         return Preview.of(change, company, after, actor, today);
+    }
+
+    private static String approvers(Company company, RoleAssignment role, LocalDate date) {
+        return Stream.concat(company.approvers(role, date).stream().map(company::nameOf), Stream.of("an administrator")).collect(Collectors.joining(" or "));
     }
 
     private static void limit(String what, int most, int before, int after) {

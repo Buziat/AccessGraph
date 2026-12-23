@@ -107,11 +107,25 @@ public class CompanyStore {
      * and creates a cycle together. The second move waits, then sees the first.
      */
     @Transactional
-    public void moveDepartment(UUID simulation, String department, Optional<String> parent) {
+    public void savePlace(UUID simulation, Place place, String name, Optional<String> parent) {
         lock(simulation);
-        read(simulation).moveDepartment(department, parent);
-        db.sql("UPDATE departments SET parent_id = :parent WHERE simulation_id = :s AND department_id = :id")
-                .param("parent", parent.orElse(null)).param("s", simulation).param("id", department).update();
+        read(simulation).savePlace(place, name, parent);
+        db.sql(place.type() == ScopeType.DEPARTMENT ? """
+                INSERT INTO departments (simulation_id, department_id, name, parent_id) VALUES (:s, :id, :name, :parent)
+                ON CONFLICT (simulation_id, department_id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id
+                """ : """
+                INSERT INTO projects (simulation_id, project_id, name, department_id) VALUES (:s, :id, :name, :parent)
+                ON CONFLICT (simulation_id, project_id) DO UPDATE SET name = excluded.name, department_id = excluded.department_id
+                """).param("s", simulation).param("id", place.id()).param("name", name).param("parent", parent.orElse(null)).update();
+    }
+
+    /** Takes its members and roles with it. The database refuses if anything else still uses the place. */
+    @Transactional
+    public void removePlace(UUID simulation, Place place, Set<Pending> pending) {
+        savePending(simulation, pending);
+        for (var table : place.type() == ScopeType.DEPARTMENT ? List.of("role_assignments", "user_departments", "departments") : List.of("role_assignments", "user_projects", "projects"))
+            db.sql("DELETE FROM " + table + " WHERE simulation_id = :s AND " + (place.type() == ScopeType.DEPARTMENT ? "department_id" : "project_id") + " = :id")
+                    .param("s", simulation).param("id", place.id()).update();
     }
 
     /**

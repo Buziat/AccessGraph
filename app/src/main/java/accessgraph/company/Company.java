@@ -556,7 +556,7 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return role.type() != ScopeType.COMPANY && role.equals(headOf(new Place(role.type(), role.scope().orElseThrow())));
     }
 
-    private static RoleAssignment headOf(Place place) {
+    static RoleAssignment headOf(Place place) {
         return new RoleAssignment(place.type() == ScopeType.PROJECT ? LEAD : MANAGER, place.type(), Optional.of(place.id()));
     }
 
@@ -595,7 +595,7 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     }
 
     /** Whether this person needs nobody else. Someone who could only step in still has to ask first. */
-    private boolean decidesAlone(String actor, Ask ask, LocalDate date) {
+    boolean decidesAlone(String actor, Ask ask, LocalDate date) {
         return isAdministrator(actor) || approvers(ask, date).contains(actor);
     }
 
@@ -615,7 +615,7 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return places().filter(place -> mayApprove(employee, place, date)).toList();
     }
 
-    private Stream<Place> places() {
+    Stream<Place> places() {
         return Stream.concat(departments.keySet().stream().sorted().map(id -> new Place(ScopeType.DEPARTMENT, id)),
                 projects.keySet().stream().sorted().map(id -> new Place(ScopeType.PROJECT, id)));
     }
@@ -854,12 +854,54 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return new Company(name, departments, projects, roles, attributes, employees, resources, rules, pending);
     }
 
-    /** Returns a new snapshot with one department under a different parent, or top level when empty. */
-    public Company moveDepartment(String id, Optional<String> parent) {
-        var changed = new HashMap<>(departments);
-        changed.put(id, new Department(find(departments, id).name(), parent));
-        return new Company(name, changed, projects, roles, attributes, employees, resources, rules, pending);
+    /** Adds the department or project, or renames and moves the one with this id. Previews show places by name, so no two share one. */
+    public Company savePlace(Place place, String name, Optional<String> parent) {
+        if (places().anyMatch(other -> !other.equals(place) && nameOf(other).equalsIgnoreCase(name)))
+            throw new IllegalArgumentException("There is already a department or project called “" + name + "”");
+        var departments = new HashMap<>(this.departments);
+        var projects = new HashMap<>(this.projects);
+        if (place.type() == ScopeType.DEPARTMENT) departments.put(place.id(), new Department(name, parent));
+        else projects.put(place.id(), new Project(name, parent));
+        return new Company(this.name, departments, projects, roles, attributes, employees, resources, rules, pending);
     }
+
+    /** Makes this person a member and the head, without asking anyone. */
+    Company putInCharge(String person, Place place) {
+        var p = find(employees, person);
+        return savePerson(person, (p.has(place) ? p : p.with(place)).with(headOf(place)));
+    }
+
+    /**
+     * Removes an empty department or project, with its roles, members and requests. Whatever is inside has to move first,
+     * because this could only guess where it belongs. The message names no document, since some can be hidden.
+     */
+    public Company removePlace(Place place) {
+        var name = nameOf(place);
+        var inside = Stream.concat(departments.values().stream().filter(d -> d.parent().equals(Optional.of(place.id()))).map(Department::name),
+                projects.values().stream().filter(p -> p.department().equals(Optional.of(place.id()))).map(Project::name)).sorted().toList();
+        if (place.type() == ScopeType.DEPARTMENT && !inside.isEmpty())
+            throw new IllegalStateException("Move or remove " + String.join(" and ", inside) + " first. " + (inside.size() == 1 ? "It is" : "They are") + " part of " + name);
+        boolean owns = resources.values().stream().anyMatch(r -> r.owner().equals(place.id()) && r.ownerType().name().equals(place.type().name())
+                || place.type() == ScopeType.PROJECT && r.projects().contains(place.id()));
+        if (owns) throw new IllegalStateException(name + " still has documents. Move or remove them first");
+        var departments = new HashMap<>(this.departments);
+        var projects = new HashMap<>(this.projects);
+        (place.type() == ScopeType.DEPARTMENT ? departments : projects).remove(place.id());
+        return new Company(this.name, departments, projects, roles, attributes, people((id, p) -> new Employee(p.name(),
+                place.type() == ScopeType.DEPARTMENT ? without(p.departments(), Set.of(place.id())) : p.departments(),
+                place.type() == ScopeType.PROJECT ? without(p.projects(), Set.of(place.id())) : p.projects(),
+                p.roles().stream().filter(role -> !concerns(role, place)).toList(), p.custom(), p.mayGive(), p.mayRecord(), p.exceptions())),
+                resources, rules, pending.stream().filter(r -> !concerns(r.ask(), place)).collect(Collectors.toSet()));
+    }
+
+    private static boolean concerns(Ask ask, Place place) {
+        return ask.equals(place) || ask instanceof RoleAssignment role && role.type() == place.type() && role.scope().equals(Optional.of(place.id()));
+    }
+
+    boolean has(Place place) { return (place.type() == ScopeType.DEPARTMENT ? departments : projects).containsKey(place.id()); }
+
+    /** How many departments sit inside each other. */
+    int depth() { return departments.keySet().stream().mapToInt(id -> path(departments, id).size()).max().orElse(0); }
 
     /** The department followed by each one above it. */
     public List<String> departmentPath(String id) { return path(departments, id); }

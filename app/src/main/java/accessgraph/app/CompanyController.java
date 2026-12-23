@@ -77,7 +77,8 @@ public class CompanyController {
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes({
         @JsonSubTypes.Type(value = RenameBody.class, name = "rename_company"),
-        @JsonSubTypes.Type(value = MoveBody.class, name = "move_department"),
+        @JsonSubTypes.Type(value = PlaceBody.class, name = "save_place"),
+        @JsonSubTypes.Type(value = RemovePlaceBody.class, name = "remove_place"),
         @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
         @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
         @JsonSubTypes.Type(value = GivingBody.class, name = "set_giving"),
@@ -103,10 +104,20 @@ public class CompanyController {
         }
     }
 
-    public record MoveBody(String department, String parent) implements ChangeBody {
+    /** Leave out the place to add one, which also needs a head. The parent is the department it is part of, or null. */
+    public record PlaceBody(ScopeType placeType, String place, String name, String parent, String head) implements ChangeBody {
         public Change toChange() {
-            needs(department, "department");
-            return new Change.MoveDepartment(department, Optional.ofNullable(parent));
+            needs(placeType, "placeType");
+            needs(name, "name");
+            return new Change.SavePlace(placeType, Optional.ofNullable(place), name, Optional.ofNullable(parent), Optional.ofNullable(head));
+        }
+    }
+
+    public record RemovePlaceBody(ScopeType placeType, String place) implements ChangeBody {
+        public Change toChange() {
+            needs(placeType, "placeType");
+            needs(place, "place");
+            return new Change.RemovePlace(new Place(placeType, place));
         }
     }
 

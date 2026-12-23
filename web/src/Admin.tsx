@@ -5,11 +5,12 @@ import type { Change, Company, PendingRequest, Preview, RoleAssignment } from '.
 import { approval, byPerson, list, quoted, summary, withoutEffect } from './effects';
 import { Facts } from './Facts';
 import { Logic, Policies } from './Policies';
+import { Places } from './Places';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
 
 export type Proposal = { title: string; change: Change };
-export type Section = 'Name' | 'Departments' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests' | 'Exceptions';
+export type Section = 'Name' | 'Departments' | 'Projects' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests' | 'Exceptions';
 type Props = {
   simulation: string;
   viewAs: string;
@@ -23,6 +24,7 @@ type Props = {
 export const SECTIONS: { section: Section; text: string; needs?: string[] }[] = [
   { section: 'Requests', text: 'Requests' },
   { section: 'Departments', text: 'Departments', needs: ['edit_organization'] },
+  { section: 'Projects', text: 'Projects', needs: ['edit_organization'] },
   { section: 'People', text: 'People', needs: ['edit_people', 'edit_attributes'] },
   { section: 'Roles', text: 'Roles', needs: ['assign_roles'] },
   { section: 'Documents', text: 'Manage documents', needs: ['edit_documents'] },
@@ -43,7 +45,8 @@ export function Admin({ simulation, viewAs, company, permissions, section, onCha
           <Exceptions exceptions={company.exceptions} propose={propose} alone={section === 'Exceptions'} />
         )}
         {section === 'Name' && <Name key={company.name} name={company.name} propose={propose} />}
-        {section === 'Departments' && <Departments company={company} propose={propose} />}
+        {section === 'Departments' && <Places key="departments" type="DEPARTMENT" company={company} propose={propose} />}
+        {section === 'Projects' && <Places key="projects" type="PROJECT" company={company} propose={propose} />}
         {section === 'People' && <People company={company} propose={propose} canEdit={permissions.includes('edit_people')} />}
         {section === 'Facts' && <Facts company={company} propose={propose} />}
         {section === 'Roles' && <Roles company={company} propose={propose} />}
@@ -177,80 +180,6 @@ function Name({ name, propose }: { name: string; propose: Propose }) {
         <button disabled={!next.trim() || next.trim() === name}>Preview</button>
       </form>
     </section>
-  );
-}
-
-function Departments({ company, propose }: { company: Company; propose: Propose }) {
-  const departments = byName(company.departments);
-  const [department, setDepartment] = useState(departments[0]?.[0] ?? '');
-  const [parent, setParent] = useState(company.departments[department]?.parent ?? '');
-  const name = (id: string) => company.departments[id]?.name ?? id;
-
-  return (
-    <section aria-labelledby="departments">
-      <h2 id="departments" className="unseen">
-        Departments
-      </h2>
-      <Tree company={company} parent={null} />
-      {departments.length === 0 && <p>There are no departments.</p>}
-      <form
-        hidden={departments.length === 0}
-        onSubmit={(e) => {
-          e.preventDefault();
-          propose(parent ? `Move ${name(department)} under ${name(parent)}` : `Move ${name(department)} to the top level`, {
-            type: 'move_department',
-            department,
-            parent: parent || null,
-          });
-        }}
-      >
-        <label>
-          Move
-          <select
-            value={department}
-            onChange={(e) => {
-              setDepartment(e.target.value);
-              setParent(company.departments[e.target.value]?.parent ?? '');
-            }}
-          >
-            {departments.map(([id, d]) => (
-              <option key={id} value={id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Under
-          <select value={parent} onChange={(e) => setParent(e.target.value)}>
-            <option value="">Nothing (top level)</option>
-            {departments
-              .filter(([id]) => id !== department)
-              .map(([id, d]) => (
-                <option key={id} value={id}>
-                  {d.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <button disabled={parent === (company.departments[department]?.parent ?? '')}>Preview</button>
-      </form>
-    </section>
-  );
-}
-
-function Tree({ company, parent }: { company: Company; parent: string | null }) {
-  const children = byName(company.departments).filter(([, d]) => d.parent === parent);
-  if (children.length === 0) return null;
-  return (
-    <ul className="tree">
-      {children.map(([id, d]) => (
-        <li key={id}>
-          {d.name}
-          <Tree company={company} parent={id} />
-        </li>
-      ))}
-    </ul>
   );
 }
 

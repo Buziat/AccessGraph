@@ -40,6 +40,11 @@ class CompanyTest {
     }
 
     /** Everyone has a title where they work, and a title alone gives nobody anything. */
+    private static Company move(Company company, String id, Optional<String> parent) {
+        var department = company.departments().get(id);
+        return company.savePlace(new Place(ScopeType.DEPARTMENT, id), department == null ? "New" : department.name(), parent);
+    }
+
     @Test
     void titlesChangeNobodysAccess() {
         var titles = Set.of("software-engineer", "hardware-engineer", "sales-representative", "contributor");
@@ -75,7 +80,7 @@ class CompanyTest {
         // It never reaches up. Omar manages Backend, not Engineering.
         check(DENY, company, request("omar", "approve", "manual"));
 
-        var moved = company.moveDepartment("backend", Optional.of("operations"));
+        var moved = move(company, "backend", Optional.of("operations"));
         check(DENY, moved, request("sally", "approve", "api"));
         check(PERMIT, moved, request("sally", "approve", "manual"));
         check(PERMIT, moved, request("omar", "approve", "api"));
@@ -95,7 +100,7 @@ class CompanyTest {
         check(PERMIT, company, request("omar", "read", "manual"));
         // Hardware and Backend share a parent. That does not make them one department.
         check(DENY, company, request("hana", "read", "api"));
-        var moved = company.moveDepartment("backend", Optional.of("operations"));
+        var moved = move(company, "backend", Optional.of("operations"));
         check(DENY, moved, request("omar", "read", "manual"));
         assertEquals(Set.of("backend", "operations"),
                 new HashSet<>((List<?>) moved.facts(request("omar", "read", "api")).get("user.departments").orElseThrow()));
@@ -143,7 +148,7 @@ class CompanyTest {
 
         // Backend's projects move with it. Hana in Hardware sees them only once Backend is hers.
         assertEquals("hidden", visibility(example, "hana", "kiwi-plan"));
-        assertEquals("locked", visibility(example.moveDepartment("hardware", Optional.of("backend")), "hana", "kiwi-plan"));
+        assertEquals("locked", visibility(move(example, "hardware", Optional.of("backend")), "hana", "kiwi-plan"));
         // Whoever can use a document can see it, even when no policy mentions discovering.
         var withoutDiscover = new Company(example.name(), example.departments(), example.projects(), example.roles(), example.attributes(),
                 example.employees(), resources, example.rules().stream().filter(r -> !r.id().endsWith("discover")).toList());
@@ -239,10 +244,9 @@ class CompanyTest {
     void invalidData() {
         rejects(() -> new Company(company.name(), company.departments(), Map.of("x", new Project("X", Optional.of("missing"))), company.roles(),
                 company.attributes(), Map.of(), Map.of(), company.rules()));
-        rejects(() -> company.moveDepartment("engineering", Optional.of("backend")));
-        rejects(() -> company.moveDepartment("backend", Optional.of("backend")));
-        rejects(() -> company.moveDepartment("backend", Optional.of("missing")));
-        rejects(() -> company.moveDepartment("missing", Optional.empty()));
+        rejects(() -> move(company, "engineering", Optional.of("backend")));
+        rejects(() -> move(company, "backend", Optional.of("backend")));
+        rejects(() -> move(company, "backend", Optional.of("missing")));
         rejects(() -> company.decide(request("missing", "read", "api"), Mode.STANDARD));
         rejects(() -> company.decide(request("sally", "read", "missing"), Mode.STANDARD));
         rejects(() -> with(company, "new", new Employee("New", Set.of("missing"), Set.of(), List.of(), Map.of())));

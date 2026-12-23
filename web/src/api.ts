@@ -163,7 +163,8 @@ export type Which = { type: 'ALL' | 'TYPE' | 'SENSITIVITY' | 'DOCUMENT'; value?:
 export type Change =
   | { type: 'write_policy'; only: boolean; who: Who; actions: string[]; documents: Which }
   | { type: 'rename_company'; name: string }
-  | { type: 'move_department'; department: string; parent: string | null }
+  | { type: 'save_place'; placeType: 'DEPARTMENT' | 'PROJECT'; place: string | null; name: string; parent: string | null; head: string | null }
+  | { type: 'remove_place'; placeType: 'DEPARTMENT' | 'PROJECT'; place: string }
   | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
   | { type: 'set_giving'; employee: string; roles: string[] }
   | { type: 'enable_policy'; policy: string; enabled: boolean }

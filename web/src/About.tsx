@@ -6,7 +6,7 @@ const DECIDING = [
 
 const DOING = [
   { title: 'Choose an employee', text: 'See the company as that person: what they can open and change, and why.' },
-  { title: 'Edit company', text: 'Move departments, manage people and rewrite policies. No employee’s limits apply to you. You can put the original company back at any time.' },
+  { title: 'Edit company', text: 'Change departments and projects, manage people and rewrite policies. No employee’s limits apply to you. You can put the original company back at any time.' },
 ];
 
 /** Explains the site to someone who has never seen it. Short enough to take in at a glance. */

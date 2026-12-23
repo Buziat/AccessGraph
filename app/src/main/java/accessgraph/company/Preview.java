@@ -6,7 +6,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +43,13 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
     /** What goes away together with a fact: this many people's records, and these policies, which are switched off. */
     public record Removal(int records, List<String> policies) {}
 
+    /** Uses the first company's names, and the second's for whatever the first does not have. */
+    private record Names(Company first, Company second) {
+        String fact(String id) { return (first.attributes().containsKey(id) ? first : second).attributes().get(id).label(); }
+        String place(Place place) { return (first.has(place) ? first : second).nameOf(place); }
+        String document(String id) { return (first.resources().containsKey(id) ? first : second).resources().get(id).name(); }
+    }
+
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
     static Preview of(Change change, Company before, Company after, String actor, LocalDate date) {
         boolean partial = !before.mayAdminister(actor, "inspect_access", date);
@@ -52,15 +58,13 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
         // A document that does not exist yet is the one they are adding.
         if (partial) documents.removeIf(id -> before.resources().containsKey(id) && !before.canSee(actor, id, date));
 
-        // Renaming a fact changes nobody's rights, so both sides use the new name.
-        var labels = new HashMap<String, String>();
-        before.attributes().forEach((id, a) -> labels.put(id, a.label()));
-        after.attributes().forEach((id, a) -> labels.put(id, a.label()));
+        // Renaming something changes nobody's rights, so both sides use the new name.
+        var names = new Names(after, before);
         var effects = new ArrayList<Effect>();
         for (var employee : union(before.employees().keySet(), after.employees().keySet())) {
             var name = (after.employees().containsKey(employee) ? after : before).employees().get(employee).name();
             if (!partial) compare(effects, employee, name, null, null,
-                    administration(before, employee, date, labels), administration(after, employee, date, labels));
+                    administration(before, employee, date, names), administration(after, employee, date, names));
             for (var document : documents)
                 compare(effects, employee, name, document,
                         (after.resources().containsKey(document) ? after : before).resources().get(document).name(),
@@ -128,11 +132,10 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
     }
 
     static List<String> administration(Company company, String employee, LocalDate date) {
-        return administration(company, employee, date, company.attributes().entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().label())));
+        return administration(company, employee, date, new Names(company, company));
     }
 
-    private static List<String> administration(Company company, String employee, LocalDate date, Map<String, String> labels) {
+    private static List<String> administration(Company company, String employee, LocalDate date, Names names) {
         if (!company.employees().containsKey(employee)) return List.of();
         // "May assign roles" would hide the difference between giving out one harmless role and giving out all of them.
         // The same goes for recording facts and for approving members. Whoever approves those also approves roles there, so roles are not repeated.
@@ -140,13 +143,13 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
                 .filter(a -> !Set.of(Company.ASSIGN_ROLES, Company.EDIT_ATTRIBUTES, Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS).contains(a))
                 .filter(a -> company.mayAdminister(employee, a, date)).toList());
         for (var role : company.assignableRoles(employee, date)) rights.add("assign_role:" + company.roles().get(role));
-        for (var fact : company.recordableFacts(employee, date)) rights.add("record_fact:" + labels.get(fact));
+        for (var fact : company.recordableFacts(employee, date)) rights.add("record_fact:" + names.fact(fact));
         var places = company.approvablePlaces(employee, date);
-        for (var place : places) rights.add("approve_members:" + company.nameOf(place));
+        for (var place : places) rights.add("approve_members:" + names.place(place));
         // Whoever approves members of a place normally answers for its documents too. Lists only the ones that differ.
         company.resources().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .filter(e -> places.stream().noneMatch(p -> p.id().equals(e.getValue().owner()) && p.type().name().equals(e.getValue().ownerType().name())))
-                .filter(e -> company.oversees(employee, e.getKey(), date)).forEach(e -> rights.add("approve_access:" + e.getValue().name()));
+                .filter(e -> company.oversees(employee, e.getKey(), date)).forEach(e -> rights.add("approve_access:" + names.document(e.getKey())));
         return rights;
     }
 

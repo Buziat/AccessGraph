@@ -303,6 +303,16 @@ The accepted cost is work and crowding. This is the largest screen, it has to ag
 
 The accepted cost shows when someone has to go at once. Maya may remove people, and not Omar while he is the only manager of Backend. An administrator has to name another head first, perhaps themselves. That person then has the head’s access until a permanent one is chosen, and the history shows both changes.
 
+## 19. Departments and projects can be added and removed
+
+**Step 31 decision.** A new department or project needs a head from the start. The head can be someone temporary and be changed later.
+
+- **The head joins it.** A project’s documents are for its members, so a lead from outside could approve and not read.
+- **Choosing the head needs the usual approval.** Adding a place takes the right to edit the organization, the right to give out the role and a position above the new place. Otherwise adding a department would be a way around Step 20.
+- **Only an empty place can be removed.** Departments, projects and documents inside it move or go first, because the system would only be guessing where they belong. Members, roles and requests go with it.
+- **No two places share a name.** A preview names the places that someone gains or loses, so two called Backend would look like one.
+- **Limits.** A company has at most 24 departments, 15 projects and six departments inside each other.
+
 ## Acceptance examples
 
 These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.

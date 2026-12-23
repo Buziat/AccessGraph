@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import accessgraph.company.Company.*;
 
 /**
@@ -31,11 +32,8 @@ public final class History {
     static List<Entry> between(Company before, Company after, boolean ownRequest) {
         var entries = new ArrayList<Entry>();
         if (!before.name().equals(after.name())) other(entries, "Renamed the company from " + before.name() + " to " + after.name());
-        for (var id : ids(before.departments(), after.departments())) {
-            var now = after.departments().get(id);
-            if (!now.equals(before.departments().get(id))) other(entries, "Moved " + now.name()
-                    + now.parent().map(p -> " under " + after.departments().get(p).name()).orElse(" to the top level"));
-        }
+        for (var id : ids(before.departments(), after.departments())) place(entries, new Place(ScopeType.DEPARTMENT, id), before, after, c -> c.departments().get(id).parent());
+        for (var id : ids(before.projects(), after.projects())) place(entries, new Place(ScopeType.PROJECT, id), before, after, c -> c.projects().get(id).department());
         for (var id : ids(before.attributes(), after.attributes())) fact(entries, id, before, after);
         for (var id : ids(before.employees(), after.employees())) person(entries, id, before, after);
         requests(entries, before, after, ownRequest);
@@ -48,6 +46,20 @@ public final class History {
         }
         for (var rule : before.rules()) if (after.rules().stream().noneMatch(r -> r.id().equals(rule.id()))) other(entries, "Removed the policy “" + rule.name() + "”");
         return entries;
+    }
+
+    private static void place(List<Entry> entries, Place place, Company before, Company after, Function<Company, Optional<String>> parent) {
+        var kind = place.type() == ScopeType.DEPARTMENT ? "the department " : "the project ";
+        if (!after.has(place)) {
+            other(entries, "Removed " + kind + before.nameOf(place));
+            return;
+        }
+        var under = parent.apply(after).map(p -> " under " + after.departments().get(p).name());
+        if (!before.has(place)) other(entries, "Added " + kind + after.nameOf(place) + under.orElse(""));
+        else {
+            if (!before.nameOf(place).equals(after.nameOf(place))) other(entries, "Renamed " + kind + before.nameOf(place) + " to " + after.nameOf(place));
+            if (!parent.apply(before).equals(parent.apply(after))) other(entries, "Moved " + after.nameOf(place) + under.orElse(" to the top level"));
+        }
     }
 
     private static void fact(List<Entry> entries, String id, Company before, Company after) {
@@ -75,8 +87,8 @@ public final class History {
             old = new Employee(now.name(), Set.of(), Set.of(), List.of(), Map.of());
         }
         if (!old.name().equals(now.name())) other(entries, "Renamed " + old.name() + " to " + now.name());
-        memberships(entries, now.name(), old.departments(), now.departments(), d -> after.departments().get(d).name());
-        memberships(entries, now.name(), old.projects(), now.projects(), p -> after.projects().get(p).name());
+        memberships(entries, now.name(), old.departments(), now.departments(), d -> name(new Place(ScopeType.DEPARTMENT, d), before, after));
+        memberships(entries, now.name(), old.projects(), now.projects(), p -> name(new Place(ScopeType.PROJECT, p), before, after));
         for (var key : ids(old.custom(), now.custom())) {
             var from = old.custom().get(key);
             var to = now.custom().get(key);
@@ -88,13 +100,15 @@ public final class History {
         for (var role : now.roles()) if (!old.roles().contains(role))
             entries.add(new Entry(Kind.ROLE_GIVEN, "Made " + now.name() + " " + after.nameOf(role), Optional.of(id), Optional.of(role)));
         for (var role : old.roles()) if (!now.roles().contains(role))
-            entries.add(new Entry(Kind.ROLE_TAKEN, "Took the role " + after.nameOf(role) + " from " + now.name(), Optional.of(id), Optional.of(role)));
+            entries.add(new Entry(Kind.ROLE_TAKEN, "Took the role " + before.nameOf(role) + " from " + now.name(), Optional.of(id), Optional.of(role)));
         exceptions(entries, now.name(), old.exceptions(), now.exceptions(), after);
         for (var role : new TreeSet<>(now.mayGive())) if (!old.mayGive().contains(role))
             entries.add(new Entry(Kind.RIGHT_GIVEN, "Let " + now.name() + " give out the role " + after.roles().get(role), Optional.of(id), right(role)));
         for (var role : new TreeSet<>(old.mayGive())) if (!now.mayGive().contains(role))
             entries.add(new Entry(Kind.RIGHT_TAKEN, "Stopped " + now.name() + " from giving out the role " + after.roles().get(role), Optional.of(id), right(role)));
     }
+
+    private static String name(Place place, Company before, Company after) { return (after.has(place) ? after : before).nameOf(place); }
 
     private static void exceptions(List<Entry> entries, String name, Map<String, Set<String>> before, Map<String, Set<String>> after, Company company) {
         for (var id : ids(before, after)) {
@@ -125,7 +139,10 @@ public final class History {
                         || !person.exceptions().equals(before.employees().get(r.employee()).exceptions())) continue;
             } else if (person.has(r.ask())) continue;
             // Removing the person who asked also removes their requests.
-            var ended = !after.employees().containsKey(r.requestedBy()) ? "Dropped" : ownRequest ? "Took back" : "Declined";
+            // So does removing the department or project.
+            boolean gone = r.ask() instanceof Place place && !after.has(place)
+                    || r.ask() instanceof RoleAssignment role && role.type() != ScopeType.COMPANY && !after.has(new Place(role.type(), role.scope().orElseThrow()));
+            var ended = gone || !after.employees().containsKey(r.requestedBy()) ? "Dropped" : ownRequest ? "Took back" : "Declined";
             other(entries, ended + " the request for " + before.describe(r));
         }
     }

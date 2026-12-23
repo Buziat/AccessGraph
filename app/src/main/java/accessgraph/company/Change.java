@@ -44,10 +44,34 @@ public sealed interface Change {
         public Company applyTo(Company company, Context context) { requireName(name); return company.rename(name.strip()); }
     }
 
-    /** The parent is empty when the department moves to the top level. */
-    record MoveDepartment(String department, Optional<String> parent) implements Change {
+    /**
+     * Adds, renames or moves a department or a project. The id is empty when adding one. Only then it names a head, who
+     * also joins, because a project's documents are for its members. The parent is empty at the top level.
+     */
+    record SavePlace(ScopeType type, Optional<String> id, String name, Optional<String> parent, Optional<String> head) implements Change {
+        public SavePlace {
+            requireName(name);
+            requirePlace(type);
+            if (id.isEmpty() && head.isEmpty()) throw new IllegalArgumentException("Choose who is in charge first");
+            if (id.isPresent() && head.isPresent()) throw new IllegalArgumentException("Choose another head with a role");
+        }
+
         public String action() { return "edit_organization"; }
-        public Company applyTo(Company company, Context context) { return company.moveDepartment(department, parent); }
+
+        public Company applyTo(Company company, Context context) {
+            var place = new Place(type, id.orElse(context.newId()));
+            if (id.isPresent()) company.nameOf(place);
+            var saved = company.savePlace(place, name.strip(), parent);
+            if (saved.equals(company)) throw new IllegalArgumentException("Nothing would change");
+            return head.map(person -> saved.putInCharge(person, place)).orElse(saved);
+        }
+    }
+
+    /** Its roles, members and requests go with it. */
+    record RemovePlace(Place place) implements Change {
+        public RemovePlace { requirePlace(place.type()); }
+        public String action() { return "edit_organization"; }
+        public Company applyTo(Company company, Context context) { return company.removePlace(place); }
     }
 
     /** Takes effect at once only for someone who could approve it. */
@@ -239,6 +263,10 @@ public sealed interface Change {
     }
 
     private static Optional<String> documentOf(Ask ask) { return ask instanceof Reading reading ? Optional.of(reading.document()) : Optional.empty(); }
+
+    private static void requirePlace(ScopeType type) {
+        if (type == ScopeType.COMPANY) throw new IllegalArgumentException("Choose a department or a project");
+    }
 
     private static void requireName(String name) {
         if (name.isBlank() || name.length() > 100) throw new IllegalArgumentException("A name needs 1 to 100 characters");

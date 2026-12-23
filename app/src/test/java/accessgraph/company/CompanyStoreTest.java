@@ -96,13 +96,12 @@ class CompanyStoreTest {
     void savedMoveChangesDecisionsInOneSimulationOnly() {
         var approve = request("sally", "approve", "api");
         assertEquals(Decision.PERMIT, load(first).decide(approve, Mode.STANDARD).decision());
-        store.moveDepartment(first, "backend", Optional.of("operations"));
-        assertEquals(sample.moveDepartment("backend", Optional.of("operations")), load(first));
+        store.savePlace(first, new Place(ScopeType.DEPARTMENT, "backend"), "Moved backend", Optional.of("operations"));
+        assertEquals(sample.savePlace(new Place(ScopeType.DEPARTMENT, "backend"), "Moved backend", Optional.of("operations")), load(first));
         assertEquals(Decision.DENY, load(first).decide(approve, Mode.STANDARD).decision());
         assertEquals(sample, load(second));
 
-        assertThrows(IllegalArgumentException.class, () -> store.moveDepartment(first, "engineering", Optional.of("software")));
-        assertThrows(IllegalArgumentException.class, () -> store.moveDepartment(first, "missing", Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> store.savePlace(first, new Place(ScopeType.DEPARTMENT, "engineering"), "Moved engineering", Optional.of("software")));
     }
 
     /** Each move is valid alone. Together they would put each department under the other. */
@@ -127,7 +126,7 @@ class CompanyStoreTest {
     private boolean move(CyclicBarrier start, String department, String parent) throws Exception {
         start.await();
         try {
-            store.moveDepartment(first, department, Optional.of(parent));
+            store.savePlace(first, new Place(ScopeType.DEPARTMENT, department), "Moved " + department, Optional.of(parent));
             return true;
         } catch (IllegalArgumentException cycle) {
             return false;
