@@ -30,7 +30,7 @@ export function Documents({ simulation, viewAs, name, documents, loaded, onChang
                 <span className="detail">
                   {d.type}, {d.sensitivity}
                 </span>
-                <span className="status">{canOpen(d) ? 'Open' : '🔒 Locked'}</span>
+                <span className="status">{canOpen(d) ? 'Open' : 'Locked'}</span>
               </button>
             </li>
           ))}

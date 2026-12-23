@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as api from './api';
 import type { Chart, ChartPerson } from './api';
+import { Avatar } from './Avatar';
 import { byName } from './propose';
 
 type Choose = (person: string) => void;
@@ -31,11 +32,11 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
   const elsewhere = chart.people.filter((p) => p.departments.length + p.projects.length === 0);
   return (
     <main className="employees">
-      <div className="intro">
-        <p>Click on an employee to see what they can view and change.</p>
-      </div>
       <section aria-labelledby="company">
-        <h2 id="company">Buziat Industries</h2>
+        <div className="hero">
+          <h2 id="company">Buziat Industries</h2>
+          <p>Click on an employee to see what they can view and change.</p>
+        </div>
         <div className="chart">
           {byName(chart.departments)
             .filter(([, d]) => d.parent === null)
@@ -98,7 +99,7 @@ function ProjectBox({ id, chart, onChoose }: BoxProps) {
   return (
     <div className="box project" role="group" aria-label={`Project ${chart.projects[id]?.name}`}>
       <h3>
-        {chart.projects[id]?.name} <span className="detail">project</span>
+        {chart.projects[id]?.name} <span className="tag">Project</span>
       </h3>
       <People
         people={chart.people.filter((p) => p.projects.includes(id))}
@@ -119,6 +120,7 @@ function People({ people, roles, otherwise = 'Member', onChoose }: PeopleProps) 
       {people.map((p) => (
         <li key={p.id}>
           <button onClick={() => onChoose(p.id)}>
+            <Avatar name={p.name} />
             <span className="name">{p.name}</span> <span className="detail">{roles(p).map((r) => r.name).join(', ') || otherwise}</span>
           </button>
         </li>

@@ -151,7 +151,8 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
               key={c.id}
               className="box connection"
               at={connections[c.id]!}
-              name={c.name}
+              // The line to it says where the role applies. In the box, this would only push out the role itself.
+              name={c.name.replace(/ across the company$/, '')}
               detail={KINDS[c.type]}
               pressed={selected?.type === 'connection' && selected.id === c.id}
               onPick={() => select('connection', c.id)}
@@ -165,7 +166,7 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
                 className={open ? 'box document' : 'box document locked'}
                 at={documents[d.id]!}
                 name={d.name}
-                detail={open ? 'Open' : '🔒 Locked'}
+                detail={open ? 'Open' : 'Locked'}
                 pressed={selected?.type === 'document' && selected.id === d.id}
                 onPick={() => select('document', d.id)}
               />

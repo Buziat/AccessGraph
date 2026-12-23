@@ -3,6 +3,7 @@ import { AccessMap } from './AccessMap';
 import { Admin, SECTIONS, type Section } from './Admin';
 import * as api from './api';
 import type { Company, Doc, Person, Profile } from './api';
+import { Avatar } from './Avatar';
 import { Documents } from './Documents';
 import { Review } from './Review';
 
@@ -79,7 +80,10 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
   return (
     <main className="workspace" aria-busy={view.loaded !== loaded}>
       <section className="menu" aria-labelledby="whose">
-        <h2 id="whose">{profile ? profile.name : 'Edit company'}</h2>
+        <div className="who">
+          {profile && <Avatar name={profile.name} large />}
+          <h2 id="whose">{profile ? profile.name : 'Edit company'}</h2>
+        </div>
         {!employee && <p>Changes here take effect at once. No employee’s limits apply to you.</p>}
         <nav className="sections" aria-label={profile ? `What ${profile.name} can do` : 'What you can edit'}>
           {employee && <h3>Can view</h3>}
