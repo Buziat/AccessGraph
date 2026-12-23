@@ -2,7 +2,7 @@
 
 AccessGraph is a simulator for enterprise access management in development. A visitor will select an employee from a fictional company, see what that employee can do, and explore why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. The API and the React application remain to be built.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. The React application remains to be built.
 
 ## Build and run
 
@@ -19,9 +19,28 @@ Then run the following from this folder. On macOS or Linux, use `./mvnw`.
 java -jar app/target/app-0.1.0.jar
 ```
 
-The first command builds everything and runs all tests. The second creates the tables on first use, saves the fictional company, loads it back and prints decisions before and after a department moves.
+The first command builds everything and runs all tests. The second creates the tables on first use and serves the API on http://localhost:8080. It accepts connections from the same computer only.
 
 The engine folder is plain Java with no dependencies. The app folder holds the company model, database access and Spring Boot application.
+
+## API
+
+Start a simulation, then use its id in every other request. The `View-As` header names the employee the visitor is acting as.
+
+| Request under `/api/simulations` | Purpose |
+| --- | --- |
+| `POST` with nothing after the address | Start a new simulation |
+| `POST /{id}/reset` | Restore the original company |
+| `GET /{id}/people` | List the choices for View As |
+| `GET /{id}/permissions` | List what this person can administer |
+| `GET /{id}/documents` | List the documents this person can use, with the allowed actions |
+| `POST /{id}/decisions` | Explain one decision |
+| `GET /{id}/company` | Show the whole company to someone who may inspect access |
+| `PUT /{id}/policies/{policy}` | Create or replace a policy |
+| `PUT /{id}/departments/{department}/parent` | Move a department |
+| `POST` or `DELETE /{id}/people/{person}/roles` | Assign or remove a role |
+
+A refused change returns 403 with the full explanation. An invalid one returns 400 with the location of the mistake.
 
 ## First prototype
 
@@ -41,6 +60,8 @@ The [expression tests](engine/src/test/java/accessgraph/ExpressionTest.java) che
 The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cover department moves, restricted documents, project roles and invalid data. They also compare 19,200 decisions in random department hierarchies with a separate search.
 
 The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects.
+
+The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They cover lockout, privilege escalation and simultaneous changes.
 
 The [store tests](app/src/test/java/accessgraph/company/CompanyStoreTest.java) run against PostgreSQL. They check that a loaded company equals the saved one, that simulations stay separate and that the database rejects invalid rows written without Java. Two of them use competing connections, described in the [data model](docs/data-model.md).
 

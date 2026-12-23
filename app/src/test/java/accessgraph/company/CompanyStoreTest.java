@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -64,7 +65,7 @@ class CompanyStoreTest {
     @Test
     void loadsExactlyWhatWasSaved() {
         assertEquals(sample, load(first));
-        assertThrows(IllegalArgumentException.class, () -> load(UUID.randomUUID()));
+        assertThrows(NoSuchElementException.class, () -> load(UUID.randomUUID()));
     }
 
     @Test
@@ -222,9 +223,10 @@ class CompanyStoreTest {
                  "right": {"value": true}}""");
         assertThrows(IllegalArgumentException.class, () -> store.savePolicy(first,
                 new Rule("training", "Changed", training.kind(), true, training.applies(), typo)));
-        assertThrows(IllegalArgumentException.class, () -> store.savePolicy(UUID.randomUUID(), training));
+        assertThrows(NoSuchElementException.class, () -> store.savePolicy(UUID.randomUUID(), training));
         // Fails after the policy row is written, so this also proves the transaction rolls back.
-        db.sql("ALTER TABLE policy_attribute_dependencies ADD CONSTRAINT fail_for_test CHECK (policy_id <> 'training') NOT VALID").update();
+        db.sql("ALTER TABLE policy_attribute_dependencies ADD CONSTRAINT fail_for_test CHECK (simulation_id <> '"
+                + first + "') NOT VALID").update();
         try {
             assertThrows(DataIntegrityViolationException.class, () -> store.savePolicy(first,
                     new Rule("training", "Changed", training.kind(), true, training.applies(), training.condition())));

@@ -32,10 +32,13 @@ public final class PolicyJson {
         } catch (JacksonException e) {
             throw new IllegalArgumentException("The policy is not valid JSON or is nested too deeply", e);
         }
-        return expression(node, "policy");
+        return read(node, "policy");
     }
 
-    private static Map<String, Object> toMap(Expression node) {
+    /** The path names this part of the policy in error messages. */
+    public static Expression read(JsonNode node, String path) { return expression(node, path); }
+
+    public static Map<String, Object> toMap(Expression node) {
         return switch (node) {
             case And and -> Map.of("type", "and", "conditions", and.children().stream().map(PolicyJson::toMap).toList());
             case Or or -> Map.of("type", "or", "conditions", or.children().stream().map(PolicyJson::toMap).toList());

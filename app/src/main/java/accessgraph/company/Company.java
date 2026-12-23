@@ -9,8 +9,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import accessgraph.AuthorizationEngine;
+import accessgraph.AuthorizationEngine.Check;
+import accessgraph.AuthorizationEngine.Decision;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
+import accessgraph.AuthorizationEngine.Outcome;
 import accessgraph.AuthorizationEngine.Policy;
 import accessgraph.AuthorizationEngine.Result;
 import accessgraph.Expression;
@@ -23,6 +26,12 @@ import accessgraph.Facts;
 public record Company(Map<String, Department> departments, Map<String, String> projects, Map<String, String> roles,
                       Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
                       Map<String, Resource> resources, List<Rule> rules) {
+
+    public static final Set<String> DOCUMENT_ACTIONS = Set.of("read", "approve");
+    public static final Set<String> ADMINISTRATIVE_ACTIONS =
+            Set.of("edit_policies", "assign_roles", "edit_organization", "inspect_access");
+    /** The role that the protected rule recognizes. It counts only when it applies to the whole company. */
+    public static final String ADMINISTRATOR = "administrator";
 
     public enum ScopeType { COMPANY, DEPARTMENT, PROJECT }
     public enum OwnerType { EMPLOYEE, DEPARTMENT, PROJECT }
@@ -61,8 +70,12 @@ public record Company(Map<String, Department> departments, Map<String, String> p
     /** A disabled rule has no effect on decisions. It is still checked, so it is safe to enable later. */
     public record Rule(String id, String name, Kind kind, boolean enabled, Expression applies, Expression condition) {}
 
-    /** The project is present when someone acts on behalf of one project, such as approving for Banana. */
-    public record Request(String employee, String action, String resource, Optional<String> project, LocalDate date) {}
+    /**
+     * A document action names a resource. An administrative action concerns the whole company and names none.
+     * The project is present when someone acts on behalf of one project, such as approving for Banana.
+     */
+    public record Request(String employee, String action, Optional<String> resource, Optional<String> project,
+                          LocalDate date) {}
 
     public Company {
         departments = Map.copyOf(departments);
@@ -99,15 +112,31 @@ public record Company(Map<String, Department> departments, Map<String, String> p
         for (var rule : rules) PolicyCheck.check(rule, attributes);
     }
 
+    /**
+     * Applies the policies, with one protected exception. An administrator can always administer the company,
+     * whatever the policies say, so no change can lock everyone out. The exception does not cover documents.
+     */
     public Result decide(Request request, Mode mode) {
+        var facts = facts(request);
+        boolean isProtected = ADMINISTRATIVE_ACTIONS.contains(request.action()) && isAdministrator(request.employee());
+        var trace = new ArrayList<Check>();
+        if (isProtected) trace.add(new Check("Protected administrator rule", Kind.GRANT, Outcome.PASSED));
+        if (isProtected && mode == Mode.STANDARD) return new Result(Decision.PERMIT, trace);
+
         var policies = rules.stream().filter(Rule::enabled).map(r -> new Policy<Facts>(
                 r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate)).toList();
-        return AuthorizationEngine.evaluate(facts(request), policies, mode);
+        var result = AuthorizationEngine.evaluate(facts, policies, mode);
+        trace.addAll(result.trace());
+        return new Result(isProtected ? Decision.PERMIT : result.decision(), trace);
     }
 
     public Facts facts(Request request) {
         var employee = find(employees, request.employee());
-        var resource = find(resources, request.resource());
+        boolean forDocument = DOCUMENT_ACTIONS.contains(request.action());
+        if (!forDocument && !ADMINISTRATIVE_ACTIONS.contains(request.action()))
+            throw new IllegalArgumentException("Unknown action " + request.action());
+        if (forDocument != request.resource().isPresent())
+            throw new IllegalArgumentException(request.action() + (forDocument ? " needs a document" : " does not take a document"));
         var facts = new HashMap<String, Object>();
 
         // Membership reaches up. Someone in Backend also belongs to Engineering.
@@ -120,6 +149,19 @@ public record Company(Map<String, Department> departments, Map<String, String> p
         // The separate prefix stops a custom attribute from replacing a fact such as user.departments.
         employee.custom().forEach((key, value) -> facts.put(PolicyCheck.CUSTOM + key, value));
 
+        facts.put("request.action", request.action());
+        facts.put("request.date", request.date());
+        if (forDocument) documentFacts(find(resources, request.resource().get()), request.project(), facts);
+        else {
+            if (request.project().isPresent()) throw new IllegalArgumentException(request.action() + " does not take a project");
+            // Company settings count as internal, so requirements such as training also cover people given limited rights.
+            facts.putAll(Map.of("resource.type", "company", "resource.sensitivity", "internal",
+                    "resource.owner_departments", List.of(), "resource.projects", List.of()));
+        }
+        return new Facts(facts);
+    }
+
+    private void documentFacts(Resource resource, Optional<String> forProject, Map<String, Object> facts) {
         facts.put("resource.type", resource.type());
         facts.put("resource.sensitivity", resource.sensitivity());
         facts.put("resource.owner_type", resource.ownerType().name().toLowerCase());
@@ -129,15 +171,38 @@ public record Company(Map<String, Department> departments, Map<String, String> p
                 ? path(departments, resource.owner()) : List.of());
         facts.put("resource.projects", List.copyOf(resource.projects()));
 
-        facts.put("request.action", request.action());
-        facts.put("request.date", request.date());
-        request.project().ifPresent(project -> {
+        forProject.ifPresent(project -> {
             // Without this check, a Banana lead could approve a Hermes document by claiming to act for Banana.
             if (!resource.projects().contains(project))
                 throw new IllegalArgumentException(resource.name() + " is not part of project " + project);
             facts.put("request.project", project);
         });
-        return new Facts(facts);
+    }
+
+    public boolean isAdministrator(String employee) {
+        return find(employees, employee).roles().contains(new RoleAssignment(ADMINISTRATOR, ScopeType.COMPANY, Optional.empty()));
+    }
+
+    public boolean hasAdministrator() { return employees.keySet().stream().anyMatch(this::isAdministrator); }
+
+    public Company assignRole(String employee, RoleAssignment role) {
+        var assigned = new ArrayList<>(find(employees, employee).roles());
+        if (assigned.contains(role)) throw new IllegalArgumentException("Already assigned");
+        assigned.add(role);
+        return withRoles(employee, assigned);
+    }
+
+    public Company removeRole(String employee, RoleAssignment role) {
+        var remaining = new ArrayList<>(find(employees, employee).roles());
+        if (!remaining.remove(role)) throw new IllegalArgumentException("Not assigned");
+        return withRoles(employee, remaining);
+    }
+
+    private Company withRoles(String id, List<RoleAssignment> assigned) {
+        var before = find(employees, id);
+        var changed = new HashMap<>(employees);
+        changed.put(id, new Employee(before.name(), before.departments(), before.projects(), assigned, before.custom()));
+        return new Company(departments, projects, roles, attributes, changed, resources, rules);
     }
 
     /** Returns a new snapshot with one department under a different parent, or top level when empty. */

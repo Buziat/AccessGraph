@@ -6,8 +6,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import accessgraph.AuthorizationEngine.Kind;
-import accessgraph.AuthorizationEngine.Mode;
-import accessgraph.AuthorizationEngine.Outcome;
 import accessgraph.Expression;
 import accessgraph.Expression.*;
 import accessgraph.company.Company.*;
@@ -29,9 +27,13 @@ public final class SampleCompany {
                 "operations", new Department("Operations", Optional.empty()),
                 "sales", new Department("Sales", Optional.empty())),
             Map.of("banana", "Banana", "hermes", "Hermes", "kiwi", "Kiwi"),
-            Map.of("software-engineer", "Software Engineer", "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
+            Map.of("administrator", "Administrator", "software-engineer", "Software Engineer",
+                "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
-            Map.of("sally", new Employee("Sally", Set.of("engineering"), Set.of("banana", "hermes"), List.of(
+            // Bob's training record is missing. He can administer the company and still cannot read internal documents.
+            Map.of("bob", new Employee("Bob", Set.of("operations"), Set.of(), List.of(
+                    new RoleAssignment("administrator", ScopeType.COMPANY, Optional.empty())), Map.of()),
+                "sally", new Employee("Sally", Set.of("engineering"), Set.of("banana", "hermes"), List.of(
                     new RoleAssignment("software-engineer", ScopeType.COMPANY, Optional.empty()),
                     new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("engineering")),
                     new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("banana")),
@@ -87,37 +89,11 @@ public final class SampleCompany {
                 new Compare(new ItemField("scope"), operator, scope))));
     }
 
-    /** Prints decisions before and after Backend moves. The move is a preview and is not saved. */
-    public static void print(Company before) {
-        var after = before.moveDepartment("backend", Optional.of("operations"));
-        var requests = List.of(
-            request("sally", "approve", "api"), request("sally", "approve", "manual"),
-            request("sally", "read", "prototype"), request("omar", "read", "prototype"),
-            request("omar", "read", "manual"), request("hana", "read", "api"),
-            request("henry", "read", "handbook"), request("henry", "read", "hermes-plan"),
-            request("sally", "approve", "banana-plan", "banana"), request("sally", "approve", "hermes-plan", "hermes"));
-        System.out.printf("%-34s %-8s %-8s %s%n", "Request", "Before", "After", "Reason after Backend moves to Operations");
-        for (var request : requests) {
-            var result = after.decide(request, Mode.EXPLAIN);
-            var blocked = result.trace().stream().filter(c -> c.kind() == Kind.REQUIREMENT
-                    && c.outcome() != Outcome.PASSED && c.outcome() != Outcome.NOT_APPLICABLE)
-                    .map(c -> c.name() + " (" + c.outcome() + ")").toList();
-            var granted = result.trace().stream().filter(c -> c.kind() == Kind.GRANT && c.outcome() == Outcome.PASSED)
-                    .map(c -> c.name()).toList();
-            System.out.printf("%-34s %-8s %-8s %s%n",
-                    after.employees().get(request.employee()).name() + " " + request.action() + "s "
-                            + after.resources().get(request.resource()).name(),
-                    before.decide(request, Mode.EXPLAIN).decision(), result.decision(),
-                    !blocked.isEmpty() ? "Blocked by: " + String.join(", ", blocked)
-                            : granted.isEmpty() ? "No grant matches" : "Granted by: " + String.join(", ", granted));
-        }
-    }
-
     static Request request(String employee, String action, String resource) {
-        return new Request(employee, action, resource, Optional.empty(), TODAY);
+        return new Request(employee, action, Optional.of(resource), Optional.empty(), TODAY);
     }
 
     static Request request(String employee, String action, String resource, String project) {
-        return new Request(employee, action, resource, Optional.of(project), TODAY);
+        return new Request(employee, action, Optional.of(resource), Optional.of(project), TODAY);
     }
 }

@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import accessgraph.Expression;
 import accessgraph.Expression.*;
 import accessgraph.company.AttributeDefinition.Type;
@@ -53,7 +54,8 @@ final class PolicyCheck {
             entry("resource.owner", TEXT),
             entry("resource.owner_departments", Shape.listOf(TEXT)),
             entry("resource.projects", Shape.listOf(TEXT)),
-            entry("request.action", Shape.oneOf("read", "approve")),
+            entry("request.action", Shape.oneOf(Stream.concat(Company.DOCUMENT_ACTIONS.stream(),
+                    Company.ADMINISTRATIVE_ACTIONS.stream()).sorted().toArray(String[]::new))),
             entry("request.project", TEXT),
             entry("request.date", Shape.of(Type.DATE)));
 

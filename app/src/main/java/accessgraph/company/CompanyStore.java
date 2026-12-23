@@ -9,12 +9,14 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -29,10 +31,6 @@ public class CompanyStore {
     private final JdbcClient db;
 
     CompanyStore(JdbcClient db) { this.db = db; }
-
-    public List<UUID> simulations() {
-        return db.sql("SELECT simulation_id FROM simulations ORDER BY created_at").query(UUID.class).list();
-    }
 
     /**
      * Loads everything from one moment in time. At PostgreSQL's default level each query could see a
@@ -62,9 +60,7 @@ public class CompanyStore {
             insert("users", simulation, row("user_id", id, "display_name", e.name(), "attributes", toJson(e.custom())));
             for (var d : e.departments()) insert("user_departments", simulation, row("user_id", id, "department_id", d));
             for (var p : e.projects()) insert("user_projects", simulation, row("user_id", id, "project_id", p));
-            for (var r : e.roles()) insert("role_assignments", simulation, row("user_id", id, "role_id", r.role(),
-                    "department_id", r.type() == ScopeType.DEPARTMENT ? r.scope().orElseThrow() : null,
-                    "project_id", r.type() == ScopeType.PROJECT ? r.scope().orElseThrow() : null));
+            for (var r : e.roles()) insert("role_assignments", simulation, assignment(id, r));
         });
         company.resources().forEach((id, r) -> {
             insert("resources", simulation, row("resource_id", id, "name", r.name(), "resource_type", r.type(),
@@ -123,8 +119,31 @@ public class CompanyStore {
                 row("policy_id", rule.id(), "attribute_key", key));
     }
 
-    /** Makes changes to one simulation take turns. Other simulations are unaffected. */
-    private void lock(UUID simulation) {
+    @Transactional
+    public void assignRole(UUID simulation, String employee, RoleAssignment role) {
+        insert("role_assignments", simulation, assignment(employee, role));
+    }
+
+    @Transactional
+    public void removeRole(UUID simulation, String employee, RoleAssignment role) {
+        db.sql("""
+                DELETE FROM role_assignments WHERE simulation_id = :s AND user_id = :user_id AND role_id = :role_id
+                AND department_id IS NOT DISTINCT FROM :department_id AND project_id IS NOT DISTINCT FROM :project_id
+                """).params(assignment(employee, role)).param("s", simulation).update();
+    }
+
+    private static Map<String, Object> assignment(String employee, RoleAssignment r) {
+        return row("user_id", employee, "role_id", r.role(),
+                "department_id", r.type() == ScopeType.DEPARTMENT ? r.scope().orElseThrow() : null,
+                "project_id", r.type() == ScopeType.PROJECT ? r.scope().orElseThrow() : null);
+    }
+
+    /**
+     * Makes changes to one simulation take turns. Other simulations are unaffected.
+     * The lock lasts until the surrounding transaction ends, so there must be one.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lock(UUID simulation) {
         db.sql("SELECT simulation_id FROM simulations WHERE simulation_id = :s FOR UPDATE")
                 .param("s", simulation).query(UUID.class).optional().orElseThrow(() -> unknown(simulation));
     }
@@ -262,7 +281,7 @@ public class CompanyStore {
 
     private static Type type(String stored) { return Type.valueOf(stored.toUpperCase()); }
 
-    private static IllegalArgumentException unknown(UUID simulation) {
-        return new IllegalArgumentException("Unknown simulation " + simulation);
+    private static NoSuchElementException unknown(UUID simulation) {
+        return new NoSuchElementException("Unknown simulation " + simulation);
     }
 }

@@ -35,9 +35,25 @@ The persona selector reads the current company’s employee records. Use the sam
 
 Keep the persona switcher separate from simulated permissions so a visitor can always switch back. Anyone using the demo can select an administrator. Use fictional records only. Persona selection does not establish identity.
 
+## 5. Administer the company through the same engine
+
+Editing policies, assigning roles, editing the organization and inspecting other people's access are actions. Policies can grant them like any other action. Company settings count as internal, so a requirement such as training also applies to someone who holds a limited right.
+
+**Protected administrator rule (Step 14).** An employee with the administrator role for the whole company can always perform these actions. No policy or requirement can block that, so no change can lock everyone out. The explanation lists the protected rule first and still reports every requirement that failed.
+
+- **At least one administrator.** Removing the last one is refused. The check and the removal happen under one lock, so two administrators cannot both leave at the same moment.
+- **No route to administrator.** A policy can let someone assign roles. Only an administrator can add or remove an administrator.
+- **Documents are not included.** An administrator needs a grant to read or approve a document, like anyone else. An administrator could still change a policy to gain access, which the planned audit log should record.
+
+The accepted cost is an exception written in Java that policies cannot switch off. Whoever holds the role is trusted completely. The main alternative was to try each change on a copy and refuse it if nobody could edit policies afterwards. It needs no exception, but every change that affects access must run the check.
+
+Every change checks permission after locking the simulation and keeps the lock until it is saved. The permission cannot be removed in between.
+
+View As is not a login. Whoever has a simulation's random id controls that simulation. This is acceptable only because all of the data is fictional.
+
 ## Acceptance examples
 
-These are acceptance targets. The first Java tests cover decision logic. Hierarchy, persistence and interface scenarios remain to be implemented. Use the same input and policy snapshot in both modes.
+These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface remains to be built. Use the same input and policy snapshot in both modes.
 
 | Scenario | Expected outcome |
 | --- | --- |
