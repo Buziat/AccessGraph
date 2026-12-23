@@ -372,7 +372,8 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
   const people = preview && byPerson(preview.effects);
   return (
     <dialog ref={dialog} aria-labelledby="proposal" onClose={onClose}>
-      <h2 id="proposal">{title}?</h2>
+      {/* A new policy gets its name from the server, from the sentence that was filled in. */}
+      <h2 id="proposal">{change.type === 'write_policy' && preview?.policy ? `Add “${preview.policy.name}”` : title}?</h2>
       {message && (
         <p className="missing" role="alert">
           {message}
@@ -381,15 +382,8 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
       {!preview && !message && <p>Working out the effects…</p>}
       {preview?.policy && (
         <div className="translation">
-          <h3>In words</h3>
-          <p>{preview.policy.name}.</p>
           <h3>What the engine checks</h3>
           <Logic policy={preview.policy} />
-          <p className="detail">
-            {preview.policy.kind === 'GRANT'
-              ? 'This can only give access. Required rules can still refuse it.'
-              : 'This can only take access away. It gives nobody anything new.'}
-          </p>
         </div>
       )}
       {preview && <p>{summary(preview)}</p>}

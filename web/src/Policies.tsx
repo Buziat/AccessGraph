@@ -33,11 +33,10 @@ export function Policies({ company, propose }: Props) {
 
 function Group({ title, policies, propose }: { title: string; policies: Policy[]; propose: Propose }) {
   if (policies.length === 0) return null;
-  const on = policies.filter((p) => p.enabled).length;
   return (
     <details className="group">
       <summary>
-        <span>{title}</span> <span className="tag">{on === policies.length ? on : `${on} of ${policies.length} on`}</span>
+        <span>{title}</span> <span className="tag">{policies.filter((p) => p.enabled).length}</span>
       </summary>
       <ul className="rows">
         {policies.map((p) => (
