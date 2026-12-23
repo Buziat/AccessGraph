@@ -76,6 +76,8 @@ The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real reques
 
 The page tests check how a [decision](web/src/explain.test.ts), the [effects of a change](web/src/effects.test.ts) and the [lines of a map](web/src/map.test.ts) are put into words. They also draw 150 random maps and check that no boxes overlap.
 
+The [measurements](docs/measurements.md) compare the two modes with up to 1,000 policies.
+
 The [store tests](app/src/test/java/accessgraph/company/CompanyStoreTest.java) run against PostgreSQL. They check that a loaded company equals the saved one, that simulations stay separate and that the database rejects invalid rows written without Java. Two of them use competing connections, described in the [data model](docs/data-model.md).
 
 ## Design notes

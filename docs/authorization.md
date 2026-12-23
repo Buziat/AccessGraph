@@ -294,6 +294,6 @@ These are acceptance targets. The Java tests now cover decision logic, hierarchy
 | Backend moves from Engineering to Operations. Sally has no other link to Engineering. | The next evaluation sees Operations instead of Engineering. Her project memberships are unchanged. |
 | Backend moves and Sally also belongs directly to Engineering. | Her direct membership remains. Explain mode can show that independent reason. |
 
-## Planned measurements
+## Measurements
 
-Run both modes against identical, reproducible synthetic requests. Verify decision agreement before comparing evaluation counts, median latency and 95th-percentile latency. Measure engine evaluation time separately from end-to-end request time, which includes fetching the data. Record dataset size, policy count, hardware and test conditions alongside any reported results.
+[Step 28](measurements.md) compares both modes with 10, 100 and 1,000 policies, for the engine alone and for whole requests.
