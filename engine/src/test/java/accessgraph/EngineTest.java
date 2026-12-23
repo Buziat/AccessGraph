@@ -9,6 +9,7 @@ import static accessgraph.AuthorizationEngine.Outcome.*;
 import static accessgraph.AuthorizationEngine.Decision.*;
 import static accessgraph.AuthorizationEngine.Mode.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EngineTest {
     private static Policy<String> rule(String name, Kind kind, Truth value) {
@@ -49,6 +50,19 @@ class EngineTest {
         assertEquals(List.of(UNKNOWN_CONDITION, SKIPPED),
                 outcomes(evaluate("read", List.of(unused(GRANT, TRUE), missing), STANDARD)));
         assertEquals(List.of(UNKNOWN_CONDITION, PASSED), outcomes(evaluate("read", List.of(permit, missing), EXPLAIN)));
+    }
+
+    /** Step 25. Waiving a requirement never gives access by itself, and the trace never calls it met. */
+    @Test
+    void waivedRequirements() {
+        for (var mode : Mode.values()) for (var a : Truth.values()) for (var b : Truth.values()) for (var x : Truth.values()) {
+            var waived = new Policy<String>("A", REQUIREMENT, r -> TRUE, r -> a, true);
+            var result = evaluate("read", List.of(waived, rule("B", REQUIREMENT, b), rule("X", GRANT, x)), mode);
+            assertEquals(b == TRUE && x == TRUE ? PERMIT : DENY, result.decision());
+            assertEquals(a == TRUE ? PASSED : WAIVED, result.trace().getFirst().outcome());
+        }
+        assertEquals(NOT_APPLICABLE, evaluate("read", List.of(new Policy<String>("A", REQUIREMENT, r -> FALSE, r -> FALSE, true)), EXPLAIN).trace().getFirst().outcome());
+        assertThrows(IllegalArgumentException.class, () -> new Policy<String>("X", GRANT, r -> TRUE, r -> TRUE, true));
     }
 
     /** Exhausts all 3^4 combinations of two requirements and two grants, in mixed input order. */

@@ -58,7 +58,10 @@ public class CompanyController {
     public record Chart(Map<String, Department> departments, Map<String, Project> projects, List<ChartPerson> people, int documents, int policies) {}
     /** The project is the one to act for, or null. A refused action names one so that its explanation is specific. */
     public record Access(String action, boolean allowed, String project) {}
-    public record Document(String id, String name, String type, String sensitivity, List<Access> access) {}
+    /** The request is the one this person made to read it and nobody has answered yet, or null. */
+    public record Document(String id, String name, String type, String sensitivity, List<Access> access, PendingView request) {}
+    /** An exception in effect, with the required rules it goes past. */
+    public record ExceptionView(String employee, String name, String document, String documentName, List<String> bypassed) {}
     /** The scope is null for a role that covers the whole company. */
     public record RoleView(String role, String scope) {}
     /** The value is null when it was never recorded, which differs from false. */
@@ -81,6 +84,8 @@ public class CompanyController {
         @JsonSubTypes.Type(value = PersonBody.class, name = "save_person"),
         @JsonSubTypes.Type(value = ApproveBody.class, name = "approve"),
         @JsonSubTypes.Type(value = DeclineBody.class, name = "decline"),
+        @JsonSubTypes.Type(value = AskBody.class, name = "request_access"),
+        @JsonSubTypes.Type(value = EndBody.class, name = "end_exception"),
         @JsonSubTypes.Type(value = RemovePersonBody.class, name = "remove_person"),
         @JsonSubTypes.Type(value = DocumentBody.class, name = "save_document"),
         @JsonSubTypes.Type(value = RemoveDocumentBody.class, name = "remove_document")})
@@ -147,13 +152,29 @@ public class CompanyController {
         }
     }
 
-    /** Without a role, the request is about joining the scope. */
-    public record ApproveBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
-        public Change toChange() { return new Change.Approve(employee, ask(employee, role, scopeType, scope)); }
+    /** The person viewing asks for themselves. */
+    public record AskBody(String document) implements ChangeBody {
+        public Change toChange() {
+            needs(document, "document");
+            return new Change.RequestAccess(document);
+        }
     }
 
-    public record DeclineBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
-        public Change toChange() { return new Change.Decline(employee, ask(employee, role, scopeType, scope)); }
+    public record EndBody(String employee, String document) implements ChangeBody {
+        public Change toChange() {
+            needs(employee, "employee");
+            needs(document, "document");
+            return new Change.EndException(employee, document);
+        }
+    }
+
+    /** With a document, the request is about reading it. Otherwise, without a role, it is about joining the scope. */
+    public record ApproveBody(String employee, String role, ScopeType scopeType, String scope, String document) implements ChangeBody {
+        public Change toChange() { return new Change.Approve(employee, ask(employee, role, scopeType, scope, document)); }
+    }
+
+    public record DeclineBody(String employee, String role, ScopeType scopeType, String scope, String document) implements ChangeBody {
+        public Change toChange() { return new Change.Decline(employee, ask(employee, role, scopeType, scope, document)); }
     }
 
     public record RemovePersonBody(String person) implements ChangeBody {
@@ -189,7 +210,7 @@ public class CompanyController {
      * A request that this person can answer or made themselves. It waits for any one of the approvers, or for an
      * administrator when there are none. Someone who is not an approver and can answer anyway would be stepping in.
      */
-    public record PendingView(String employee, String role, ScopeType scopeType, String scope, String text, String requestedBy,
+    public record PendingView(String employee, String role, ScopeType scopeType, String scope, String document, List<String> bypassed, String text, String requestedBy,
                               List<String> approvers, boolean canApprove, boolean steppingIn, boolean canTakeBack) {}
     /** An entry about a role or a right is in effect until that role or right is taken away. Only the latest one counts. */
     public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
@@ -207,7 +228,7 @@ public class CompanyController {
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
                                  List<PolicyView> policies, Map<String, String> documentNames, List<String> assignableRoles,
-                                 List<PendingView> requests) {}
+                                 List<PendingView> requests, List<ExceptionView> exceptions) {}
     public record Problem(String message, Result explanation) {}
 
     private final CompanyStore store;
@@ -283,7 +304,8 @@ public class CompanyController {
             var access = Company.DOCUMENT_USES.stream().map(action -> company.allowed(actor, action, id, LocalDate.now())
                     .map(request -> new Access(action, true, request.project().orElse(null)))
                     .orElseGet(() -> new Access(action, false, resource.projects().stream().sorted().findFirst().orElse(null)))).toList();
-            documents.add(new Document(id, resource.name(), resource.type(), resource.sensitivity(), access));
+            documents.add(new Document(id, resource.name(), resource.type(), resource.sensitivity(), access,
+                    company.request(actor, new Reading(actor, id)).map(r -> view(company, actor, r, LocalDate.now())).orElse(null)));
         });
         return documents;
     }
@@ -321,8 +343,9 @@ public class CompanyController {
         var requests = company.pending().stream().map(r -> view(company, actor, r, today)).filter(r -> r.canApprove() || r.canTakeBack())
                 .sorted(Comparator.comparing(PendingView::steppingIn).thenComparing(PendingView::text).thenComparing(PendingView::employee)).toList();
         // Someone who only answers requests needs none of the lists that fill the forms.
-        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
-                null, null, List.of(), List.of(), null, null, List.of(), requests);
+        var exceptions = exceptions(company).stream().filter(e -> company.oversees(actor, e.document(), today)).toList();
+        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
+                null, null, List.of(), List.of(), null, null, List.of(), requests, exceptions);
         boolean policies = allowed.contains("edit_policies");
         var names = new TreeMap<String, String>();
         documents.forEach((id, document) -> names.put(id, document.name()));
@@ -331,7 +354,14 @@ public class CompanyController {
                 Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
                         : company.rules().stream().map(r -> new PolicyView(r.id(), r.enabled(), PolicyText.of(r, company, documents.keySet()))).toList(),
                 policies ? names : null,
-                company.assignableRoles(actor, today), requests);
+                company.assignableRoles(actor, today), requests, exceptions);
+    }
+
+    private static List<ExceptionView> exceptions(Company company) {
+        var found = new ArrayList<ExceptionView>();
+        new TreeMap<>(company.employees()).forEach((id, person) -> new TreeMap<>(person.exceptions()).forEach((document, rules) ->
+                found.add(new ExceptionView(id, person.name(), document, company.resources().get(document).name(), company.ruleNames(rules)))));
+        return found;
     }
 
     private static PendingView view(Company company, String actor, Pending request, LocalDate date) {
@@ -339,8 +369,10 @@ public class CompanyController {
         boolean canApprove = company.mayApprove(actor, request.ask(), date);
         var role = request.ask() instanceof RoleAssignment r ? r : null;
         var place = request.ask() instanceof Place p ? p : null;
-        return new PendingView(request.employee(), role == null ? null : role.role(), role == null ? place.type() : role.type(),
-                role == null ? place.id() : role.scope().orElse(null), company.describe(request), company.employees().get(request.requestedBy()).name(),
+        var reading = request.ask() instanceof Reading r ? r : null;
+        return new PendingView(request.employee(), role == null ? null : role.role(), role != null ? role.type() : place != null ? place.type() : null,
+                role != null ? role.scope().orElse(null) : place != null ? place.id() : null, reading == null ? null : reading.document(),
+                reading == null ? List.of() : company.ruleNames(company.obstacles(reading, date)), company.describe(request), company.employees().get(request.requestedBy()).name(),
                 approvers.stream().map(id -> company.employees().get(id).name()).toList(), canApprove,
                 canApprove && !approvers.isEmpty() && !approvers.contains(actor), request.requestedBy().equals(actor));
     }
@@ -394,7 +426,12 @@ public class CompanyController {
         return new RoleAssignment(role, type, Optional.ofNullable(scope));
     }
 
-    private static Ask ask(String employee, String role, ScopeType type, String scope) {
+    private static Ask ask(String employee, String role, ScopeType type, String scope, String document) {
+        if (document != null) {
+            needs(employee, "employee");
+            if (role != null || type != null || scope != null) throw new IllegalArgumentException("A request is about a document, a role or a place");
+            return new Reading(employee, document);
+        }
         if (role != null) return assignment(employee, role, type, scope);
         needs(employee, "employee");
         needs(type, "scopeType");

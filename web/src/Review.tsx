@@ -106,6 +106,17 @@ function Everyone({ report }: { report: Report }) {
           </tbody>
         </table>
       </div>
+      <h3>Exceptions</h3>
+      {report.people.every((p) => p.exceptions.length === 0) && <p>Nobody has an exception.</p>}
+      <ul>
+        {report.people.flatMap((p) =>
+          p.exceptions.map((e) => (
+            <li key={`${p.id} ${e}`}>
+              <strong>{p.name}</strong> can read {e}.
+            </li>
+          )),
+        )}
+      </ul>
       <h3>Administrative rights</h3>
       <ul>
         {report.people

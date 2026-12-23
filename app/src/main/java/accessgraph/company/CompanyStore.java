@@ -61,6 +61,7 @@ public class CompanyStore {
         company.resources().forEach((id, r) -> saveDocument(simulation, id, r));
         savePending(simulation, company.pending());
         for (var rule : company.rules()) savePolicy(simulation, rule);
+        company.employees().forEach((id, e) -> saveExceptions(simulation, id, e.exceptions()));
     }
 
     /** Deletes in this order because departments, projects and roles cannot go while anything still uses them. */
@@ -118,6 +119,14 @@ public class CompanyStore {
     public void savePolicy(UUID simulation, Rule rule) {
         lock(simulation);
         var dependencies = PolicyCheck.check(rule, attributes(simulation));
+        // An exception was approved for the logic as it was, so it stops covering a rule whose logic changes.
+        db.sql("""
+                DELETE FROM exception_rules WHERE simulation_id = :s AND policy_id = :id AND NOT EXISTS (
+                    SELECT 1 FROM policies WHERE simulation_id = :s AND policy_id = :id AND kind = :kind
+                        AND applies = CAST(:applies AS jsonb) AND condition = CAST(:condition AS jsonb))
+                """)
+                .param("s", simulation).param("id", rule.id()).param("kind", rule.kind().name().toLowerCase())
+                .param("applies", PolicyJson.write(rule.applies())).param("condition", PolicyJson.write(rule.condition())).update();
         db.sql("""
                 INSERT INTO policies (simulation_id, policy_id, name, kind, enabled, position, applies, condition)
                 VALUES (:s, :id, :name, :kind, :enabled,
@@ -141,7 +150,17 @@ public class CompanyStore {
         replaceLinks(simulation, "role_givers", "user_id", person, "role_id", roles);
     }
 
-    /** Creates or replaces everything about a person except their roles and the right to give some out. */
+    /** Replaces all of one person's exceptions. */
+    @Transactional
+    public void saveExceptions(UUID simulation, String person, Map<String, Set<String>> exceptions) {
+        db.sql("DELETE FROM exceptions WHERE simulation_id = :s AND user_id = :id").param("s", simulation).param("id", person).update();
+        exceptions.forEach((document, rules) -> {
+            insert("exceptions", simulation, row("user_id", person, "resource_id", document));
+            for (var rule : rules) insert("exception_rules", simulation, row("user_id", person, "resource_id", document, "policy_id", rule));
+        });
+    }
+
+    /** Creates or replaces everything about a person except their roles, the right to give some out and their exceptions. */
     @Transactional
     public void savePerson(UUID simulation, String id, Employee person) {
         db.sql("""
@@ -163,6 +182,7 @@ public class CompanyStore {
             var values = switch (r.ask()) {
                 case RoleAssignment role -> assignment(r.employee(), role);
                 case Place(var type, var id) -> row("user_id", r.employee(), type == ScopeType.DEPARTMENT ? "department_id" : "project_id", id);
+                case Reading reading -> row("user_id", r.employee(), "resource_id", reading.document());
             };
             values.put("requested_by", r.requestedBy());
             insert("pending_requests", simulation, values);
@@ -284,11 +304,19 @@ public class CompanyStore {
                 .param("s", simulation).query(row -> {
                     assignments.computeIfAbsent(row.getString("user_id"), id -> new ArrayList<>()).add(role(row));
                 });
+        var exceptions = new HashMap<String, Map<String, Set<String>>>();
+        db.sql("SELECT * FROM exceptions LEFT JOIN exception_rules USING (simulation_id, user_id, resource_id) WHERE simulation_id = :s")
+                .param("s", simulation).query(row -> {
+                    var rules = exceptions.computeIfAbsent(row.getString("user_id"), id -> new HashMap<>())
+                            .computeIfAbsent(row.getString("resource_id"), id -> new HashSet<>());
+                    if (row.getString("policy_id") != null) rules.add(row.getString("policy_id"));
+                });
         var employees = map(simulation, "users", "user_id", row -> {
             var id = row.getString("user_id");
             return new Employee(row.getString("display_name"), userDepartments.getOrDefault(id, Set.of()),
                     userProjects.getOrDefault(id, Set.of()), assignments.getOrDefault(id, List.of()),
-                    AttributeJson.read(row.getString("attributes"), attributes), giving.getOrDefault(id, Set.of()));
+                    AttributeJson.read(row.getString("attributes"), attributes), giving.getOrDefault(id, Set.of()),
+                    exceptions.getOrDefault(id, Map.of()));
         });
 
         var resourceProjects = links(simulation, "resource_projects", "resource_id", "project_id");
@@ -307,7 +335,8 @@ public class CompanyStore {
         var pending = new HashSet<Pending>();
         db.sql("SELECT * FROM pending_requests WHERE simulation_id = :s").param("s", simulation).query(row -> {
             var department = row.getString("department_id");
-            Ask ask = row.getString("role_id") != null ? role(row) : department != null ? new Place(ScopeType.DEPARTMENT, department)
+            Ask ask = row.getString("resource_id") != null ? new Reading(row.getString("user_id"), row.getString("resource_id"))
+                    : row.getString("role_id") != null ? role(row) : department != null ? new Place(ScopeType.DEPARTMENT, department)
                     : new Place(ScopeType.PROJECT, row.getString("project_id"));
             pending.add(new Pending(row.getString("user_id"), ask, row.getString("requested_by")));
         });

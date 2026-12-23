@@ -84,6 +84,12 @@ public class CompanyService {
             case Change.SavePerson save -> savePerson(simulation, added(save.person(), company.employees(), after.employees()), after);
             case Change.Approve(var employee, Place place) -> savePerson(simulation, employee, after);
             case Change.Approve(var employee, RoleAssignment role) -> saveRole(simulation, employee, role, after);
+            case Change.Approve(var employee, Reading reading) -> {
+                store.saveExceptions(simulation, employee, after.employees().get(employee).exceptions());
+                store.savePending(simulation, after.pending());
+            }
+            case Change.RequestAccess ask -> store.savePending(simulation, after.pending());
+            case Change.EndException end -> store.saveExceptions(simulation, end.employee(), after.employees().get(end.employee()).exceptions());
             case Change.Decline decline -> store.savePending(simulation, after.pending());
             case Change.RemovePerson remove -> store.removePerson(simulation, remove.person());
             case Change.SaveDocument save -> {
@@ -130,15 +136,22 @@ public class CompanyService {
         var today = LocalDate.now();
         boolean takesBack = change instanceof Change.Decline(var employee, var ask)
                 && company.request(employee, ask).filter(request -> request.requestedBy().equals(actor)).isPresent();
+        // Comes first. Someone with limited rights cannot name a document they cannot see, or learn from a refusal that it exists.
+        // Taking back a request is always possible, even after losing sight of the document.
+        change.document().ifPresent(id -> {
+            if (!takesBack && !company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))
+                throw new IllegalArgumentException("Unknown id " + id);
+        });
         var assigned = change.assignedRoles(company);
         for (var role : assigned) require(company, actor, change.action(), Optional.of(role), Optional.empty());
         if (assigned.isEmpty() && !takesBack)
             for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask());
-        // Someone with limited rights cannot edit a document they cannot see, or learn from the refusal that it exists.
-        change.document().ifPresent(id -> {
-            if (!company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))
-                throw new IllegalArgumentException("Unknown id " + id);
-        });
+        if (change instanceof Change.EndException(var holder, var document) && !holder.equals(actor))
+            require(company, actor, Company.APPROVE_ACCESS, Optional.empty(), Optional.of(new Reading(holder, document)));
+        // The policies above say who is in charge. What stands in the way decides whether that is enough.
+        if (!takesBack && change.ask().orElse(null) instanceof Reading reading && !company.mayApprove(actor, reading, today))
+            throw new IllegalStateException(reading.employee().equals(actor) ? "Someone else has to answer your own request"
+                    : "Only someone who may let exceptions past required rules can answer this");
         // A policy can delegate roles and people. It must not let anyone create or remove an administrator.
         boolean concernsAdministrator = switch (change) {
             case Change.AssignRole assign -> assign.role().role().equals(Company.ADMINISTRATOR);
@@ -172,6 +185,7 @@ public class CompanyService {
                 .or(() -> ask.map(a -> switch (a) {
                     case Place place -> "approve new members of " + company.nameOf(place);
                     case RoleAssignment assignment -> "approve a new " + company.nameOf(assignment);
+                    case Reading reading -> "answer for this document";
                 })).orElse(action.replace('_', ' ')), result);
     }
 }

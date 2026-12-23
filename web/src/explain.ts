@@ -27,6 +27,8 @@ export function interpret(name: string, { decision, trace }: Result): Explanatio
 }
 
 function permitted(matching: Check[], required: Check[]): string {
+  const waived = required.filter((c) => c.outcome === 'WAIVED');
+  if (waived.length > 0) return `Access comes from ${quoted(matching)}. The approved exception goes past ${quoted(waived)}.`;
   const rules = required.length > 0 ? 'Every required rule is met, and access' : 'Access';
   return `${rules} comes from ${quoted(matching)}.`;
 }
@@ -46,6 +48,7 @@ function denied(name: string, matching: Check[], required: Check[]): string {
 
 export function describe(check: Check): { symbol: string; text: string; tone: 'good' | 'bad' | 'unknown' | 'neutral' } {
   if (isUnknown(check)) return { symbol: '?', text: 'Information missing', tone: 'unknown' };
+  if (check.outcome === 'WAIVED') return { symbol: '!', text: 'Not met, exception', tone: 'unknown' };
   if (check.outcome === 'PASSED') return { symbol: '✓', text: check.kind === 'GRANT' ? 'Matches' : 'Met', tone: 'good' };
   if (check.outcome === 'FAILED')
     return check.kind === 'GRANT'

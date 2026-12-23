@@ -137,14 +137,15 @@ public sealed interface Change {
             if (person.isPresent() && before.isEmpty()) throw new IllegalArgumentException("Unknown id " + person.get());
             return new Employee(name.strip(), Set.copyOf(departments), Set.copyOf(projects),
                     before.map(Employee::roles).orElse(List.of()), AttributeJson.read(attributes, company.attributes()),
-                    before.map(Employee::mayGive).orElse(Set.of()));
+                    before.map(Employee::mayGive).orElse(Set.of()), before.map(Employee::exceptions).orElse(Map.of()));
         }
     }
 
     record Approve(String employee, Ask asked) implements Change {
         public String action() { return Company.approval(asked); }
         public Optional<Ask> ask() { return Optional.of(asked); }
-        public Company applyTo(Company company, Context context) { return company.approve(employee, asked); }
+        public Company applyTo(Company company, Context context) { return company.approve(employee, asked, context.date()); }
+        public Optional<String> document() { return documentOf(asked); }
     }
 
     /** The person who asked can also take the request back. */
@@ -152,6 +153,23 @@ public sealed interface Change {
         public String action() { return Company.approval(asked); }
         public Optional<Ask> ask() { return Optional.of(asked); }
         public Company applyTo(Company company, Context context) { return company.decline(employee, asked); }
+        public Optional<String> document() { return documentOf(asked); }
+    }
+
+    /** Asks for an exception to read one document. Anyone may ask, for themselves and for a document they can see. */
+    record RequestAccess(String wanted) implements Change {
+        public String action() { return Company.DISCOVER; }
+        public Set<String> actions(Company company) { return Set.of(); }
+        public Optional<String> document() { return Optional.of(wanted); }
+        public Company applyTo(Company company, Context context) { return company.requestReading(context.actor(), wanted, context.date()); }
+    }
+
+    /** Whoever may answer requests for the document can end an exception, and people can give up their own. */
+    record EndException(String employee, String from) implements Change {
+        public String action() { return Company.APPROVE_ACCESS; }
+        public Set<String> actions(Company company) { return Set.of(); }
+        public Optional<String> document() { return Optional.of(from); }
+        public Company applyTo(Company company, Context context) { return company.endException(employee, from); }
     }
 
     record RemovePerson(String person) implements Change {
@@ -173,6 +191,8 @@ public sealed interface Change {
         public Optional<String> document() { return Optional.of(removed); }
         public Company applyTo(Company company, Context context) { return company.removeDocument(removed); }
     }
+
+    private static Optional<String> documentOf(Ask ask) { return ask instanceof Reading reading ? Optional.of(reading.document()) : Optional.empty(); }
 
     private static void requireName(String name) {
         if (name.isBlank() || name.length() > 100) throw new IllegalArgumentException("A name needs 1 to 100 characters");

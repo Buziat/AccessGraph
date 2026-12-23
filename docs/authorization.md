@@ -216,6 +216,25 @@ The accepted cost is that some policies do not fit a sentence, such as one that 
 - **Policies do not reveal hidden documents.** Someone who may edit policies and may not inspect access sees neither the document’s name nor the policy’s, because the policy’s name contains it.
 - **A policy is turned off, not deleted.** It can be turned on again, and the history stays complete.
 
+## 14. An approved request opens one document for one person
+
+**Step 25 decision.** Someone who can see a document and cannot read it can ask for access. Approval makes an exception for that person and that document. It can get past a required rule if the approver has the authority to bypass required rules.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Give the role or membership that would open it | It gives access to much more than the one document that was asked for. |
+| Make every exception end on a date | Tolerable, and annoying for everyone who has to ask again. |
+
+The accepted cost is that exceptions pile up. Nobody remembers one, and it stays when its holder leaves the project it was for. Three things work against that. Administration lists the exceptions a person may end, Review lists all of them, and the history shows who approved each one and which rules it goes past.
+
+- **It bypasses only the rules that stood in the way when it was approved.** The preview names them. If Sally later loses her training record, or an administrator adds another rule, she is refused again and has to ask again. When the logic of a bypassed rule changes, exceptions stop covering it, because nobody approved bypassing the new logic.
+- **It covers reading.** Approving a document is done on behalf of a project, so that still takes a role.
+- **The people in charge of the owner answer.** This is the order from Step 19. Someone's own document is theirs to share first, and then their managers'. An approver has to be able to see the document.
+- **Bypassing takes a right of its own,** `bypass_rules`. Only administrators have it at first. The policy "Department managers can let exceptions past required rules" is included and switched off. A request that would bypass a rule skips anyone without this right and goes to the next person who has it, or to an administrator.
+- **Nobody answers their own request.** An administrator can, because there may be nobody else, and the history shows it.
+- **Asking never reveals a document.** Asking for a hidden document gets the same answer as asking for one that does not exist.
+- **The explanation stays honest.** A bypassed rule is shown as not met, with an exception. It is never shown as met.
+
 ## Acceptance examples
 
 These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.

@@ -127,6 +127,85 @@ class CompanyTest {
         return company.allowed(employee, "read", resource, SampleCompany.TODAY).isPresent() ? "open" : "locked";
     }
 
+    static Company except(Company company, String employee, String document) {
+        var reading = new Reading(employee, document);
+        return company.requestReading(employee, document, SampleCompany.TODAY).approve(employee, reading, SampleCompany.TODAY);
+    }
+
+    /** Step 25. Each exception opens exactly one document for one person, and changes no other decision. */
+    @Test
+    void anExceptionCoversOnePersonAndOneDocument() {
+        int exceptions = 0;
+        for (var employee : company.employees().keySet()) for (var document : company.resources().keySet()) {
+            if (company.allowed(employee, "read", document, SampleCompany.TODAY).isPresent()) {
+                rejects(() -> company.requestReading(employee, document, SampleCompany.TODAY));
+                continue;
+            }
+            var changed = except(company, employee, document);
+            exceptions++;
+            for (var other : company.employees().keySet()) for (var id : company.resources().keySet()) for (var action : Company.DOCUMENT_ACTIONS) {
+                var request = request(other, action, id);
+                boolean opened = other.equals(employee) && id.equals(document) && action.equals("read");
+                check(opened ? PERMIT : company.decide(request, Mode.STANDARD).decision(), changed, request);
+            }
+            assertEquals(company, changed.endException(employee, document));
+        }
+        assertEquals(true, exceptions > 20);
+    }
+
+    @Test
+    void anExceptionBypassesOnlyWhatWasApproved() {
+        var read = request("sally", "read", "hermes-budget");
+        var changed = except(company, "sally", "hermes-budget");
+        assertEquals(Map.of("hermes-budget", Set.of("budget")), changed.employees().get("sally").exceptions());
+        check(PERMIT, changed, read);
+        // It stays when she leaves the project, and stops helping when she loses her training, which nobody waived.
+        var sally = changed.employees().get("sally");
+        check(PERMIT, with(changed, "sally", new Employee("Sally", Set.of(), Set.of(), List.of(), sally.custom(), Set.of(), sally.exceptions())), read);
+        check(DENY, with(changed, "sally", new Employee("Sally", Set.of(), Set.of(), List.of(), Map.of(), Set.of(), sally.exceptions())), read);
+
+        // A later rule still counts, until someone approves that too.
+        var budget = company.rules().stream().filter(r -> r.id().equals("budget")).findFirst().orElseThrow();
+        var stricter = changed.savePolicy(new Rule("later", "Later", Kind.REQUIREMENT, true, budget.applies(), budget.condition()));
+        check(DENY, stricter, read);
+        var again = except(stricter, "sally", "hermes-budget");
+        assertEquals(Set.of("budget", "later"), again.employees().get("sally").exceptions().get("hermes-budget"));
+        check(PERMIT, again, read);
+
+        // Renaming a rule or switching it off and on changes nothing. New logic was never approved.
+        check(PERMIT, changed.savePolicy(new Rule("budget", "Renamed", budget.kind(), false, budget.applies(), budget.condition()))
+                .savePolicy(new Rule("budget", "Renamed", budget.kind(), true, budget.applies(), budget.condition())), read);
+        check(DENY, changed.savePolicy(new Rule("budget", budget.name(), budget.kind(), true, budget.condition(), budget.condition()))
+                .savePolicy(budget), read);
+
+        var asked = company.requestReading("sally", "hermes-budget", SampleCompany.TODAY);
+        assertEquals(Set.of(), asked.removeDocument("hermes-budget").pending());
+        assertEquals(Map.of(), changed.removeDocument("hermes-budget").employees().get("sally").exceptions());
+    }
+
+    /** The people in charge of whatever owns the document answer, unless that takes a right they lack. */
+    @Test
+    void whoAnswersForADocument() {
+        assertEquals(List.of("omar"), company.approvers(new Reading("hana", "api"), SampleCompany.TODAY));
+        assertEquals(List.of("sally"), company.approvers(new Reading("hana", "banana-plan"), SampleCompany.TODAY));
+        assertEquals(List.of("sally"), company.approvers(new Reading("omar", "api"), SampleCompany.TODAY));
+        assertEquals(List.of(), company.approvers(new Reading("sally", "hermes-budget"), SampleCompany.TODAY));
+        // Kiwi Prototype needs project membership, so only an administrator can let Sally read it.
+        assertEquals(List.of(), company.approvers(new Reading("sally", "prototype"), SampleCompany.TODAY));
+        var bypass = company.rules().stream().filter(r -> r.id().equals("managers-bypass")).findFirst().orElseThrow();
+        var trusting = company.savePolicy(new Rule(bypass.id(), bypass.name(), bypass.kind(), true, bypass.applies(), bypass.condition()));
+        assertEquals(List.of("omar"), trusting.approvers(new Reading("sally", "prototype"), SampleCompany.TODAY));
+        assertEquals(false, trusting.mayApprove("sally", new Reading("sally", "prototype"), SampleCompany.TODAY));
+        // The right counts only where they are in charge.
+        assertEquals(false, trusting.mayApprove("omar", new Reading("hana", "forecast"), SampleCompany.TODAY));
+
+        // A person's own document is theirs to share, then their managers'.
+        var owned = company.saveDocument("notes", new Resource("Notes", "plan", "internal", OwnerType.EMPLOYEE, "hana", Set.of()));
+        for (var id : List.of("maya", "omar")) assertEquals(false, owned.canSee(id, "notes", SampleCompany.TODAY));
+        assertEquals(List.of(List.of("hana"), List.of("sally")), owned.inCharge(new Reading("maya", "notes")));
+        assertEquals(List.of(List.of("sally")), owned.inCharge(new Reading("hana", "notes")));
+    }
+
     @Test
     void invalidData() {
         rejects(() -> new Company(company.departments(), Map.of("x", new Project("X", Optional.of("missing"))), company.roles(),

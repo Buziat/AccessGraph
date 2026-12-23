@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import * as api from './api';
-import { Admin } from './Admin';
+import { Admin, Confirm, type Proposal } from './Admin';
 import { Review } from './Review';
 import type { Check, Doc, Person, Profile, Result } from './api';
+import { approval } from './effects';
 import { describe, interpret } from './explain';
 import { Start, type Go, type Section } from './Start';
 
 const ADMINISTRATION: Record<string, string> = {
+  approve_access: 'Answer access requests',
   approve_members: 'Approve new members',
   approve_roles: 'Approve new roles',
   assign_roles: 'Assign roles',
+  bypass_rules: 'Let exceptions past required rules',
   edit_attributes: 'Record training',
   edit_documents: 'Manage documents',
   edit_organization: 'Change departments',
@@ -35,6 +38,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
   const [section, setSection] = useState<Section>();
   const [view, setView] = useState<View>();
   const [selected, setSelected] = useState<string>();
+  const [proposal, setProposal] = useState<Proposal>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -174,6 +178,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
           </section>
           <section aria-labelledby="access" aria-live="polite">
             <h2 id="access">{document ? document.name : 'Access details'}</h2>
+            {document && !canOpen(document) && <Ask name={view.profile.name} document={document} onAsk={setProposal} />}
             {document ? (
               document.access.map((access) => (
                 <Decision
@@ -189,9 +194,49 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
               <p>Choose a document to see what {view.profile.name} can do with it, and why.</p>
             )}
           </section>
+          {proposal && (
+            <Confirm
+              simulation={simulation}
+              viewAs={view.viewAs}
+              proposal={proposal}
+              onClose={() => setProposal(undefined)}
+              onChanged={() => setVersion((v) => v + 1)}
+            />
+          )}
         </main>
       )}
     </>
+  );
+}
+
+/** Asks for an exception to read a locked document, or shows who the request waits for. */
+function Ask({ name, document, onAsk }: { name: string; document: Doc; onAsk: (proposal: Proposal) => void }) {
+  const { request } = document;
+  if (!request)
+    return (
+      <button
+        onClick={() =>
+          onAsk({ title: `Ask for ${name} to read ${document.name}`, change: { type: 'request_access', document: document.id } })
+        }
+      >
+        Request access
+      </button>
+    );
+  const { employee, role, scopeType, scope } = request;
+  return (
+    <p>
+      {name} asked to read this. Waiting for {approval(request.approvers)}.{' '}
+      <button
+        onClick={() =>
+          onAsk({
+            title: `Take back ${request.text}`,
+            change: { type: 'decline', employee, role, scopeType, scope, document: document.id },
+          })
+        }
+      >
+        Take back
+      </button>
+    </p>
   );
 }
 

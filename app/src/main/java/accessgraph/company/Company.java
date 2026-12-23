@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import accessgraph.AuthorizationEngine;
@@ -19,6 +20,7 @@ import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.AuthorizationEngine.Outcome;
 import accessgraph.AuthorizationEngine.Policy;
 import accessgraph.AuthorizationEngine.Result;
+import accessgraph.AuthorizationEngine.Truth;
 import accessgraph.Expression;
 import accessgraph.Facts;
 
@@ -41,10 +43,14 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public static final String APPROVE_MEMBERS = "approve_members";
     /** Asked about one role in one place at a time. */
     public static final String APPROVE_ROLES = "approve_roles";
+    /** Asked about one person and one document at a time. */
+    public static final String APPROVE_ACCESS = "approve_access";
+    /** Needed on top of the right to approve access when a required rule stands in the way. */
+    public static final String BYPASS_RULES = "bypass_rules";
     /** Training and other attributes. Separate from editing people, because policies trust these records. */
     public static final String EDIT_ATTRIBUTES = "edit_attributes";
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
-            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, "edit_organization", "edit_people", EDIT_ATTRIBUTES,
+            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, APPROVE_ACCESS, BYPASS_RULES, "edit_organization", "edit_people", EDIT_ATTRIBUTES,
                     "edit_documents", "inspect_access");
     /** Fixed lists, so a misspelled type cannot slip past a requirement that names it. */
     public static final List<String> DOCUMENT_TYPES = List.of("budget", "design", "manual", "plan", "report");
@@ -64,7 +70,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public record Project(String name, Optional<String> department) {}
 
     /** Something that a person can be proposed for and that someone in charge has to approve. */
-    public sealed interface Ask permits Place, RoleAssignment {}
+    public sealed interface Ask permits Place, RoleAssignment, Reading {}
 
     /** Holds the role's id, so renaming a role cannot break a policy. Only a company-wide role has no scope. */
     public record RoleAssignment(String role, ScopeType type, Optional<String> scope) implements Ask {
@@ -87,18 +93,27 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         }
     }
 
+    /**
+     * An exception that lets one person read one document. It names the person because it depends on them which rules
+     * stand in the way, and because nobody may approve their own.
+     */
+    public record Reading(String employee, String document) implements Ask {}
+
     /** Nobody has answered this request yet. It gives no access. */
     public record Pending(String employee, Ask ask, String requestedBy) {}
 
     /**
      * Lists direct memberships only. Custom attributes are the ones administrators define.
      * The roles in mayGive are the ones this person may give out, which is separate from holding them.
+     * The exceptions are the documents this person may read whatever their memberships and roles say. Each lists the ids
+     * of the required rules that its approver let them past. Any other required rule still applies.
      */
     public record Employee(String name, Set<String> departments, Set<String> projects,
-                           List<RoleAssignment> roles, Map<String, Object> custom, Set<String> mayGive) {
-        /** Someone who may give out no roles. */
+                           List<RoleAssignment> roles, Map<String, Object> custom, Set<String> mayGive,
+                           Map<String, Set<String>> exceptions) {
+        /** Someone who may give out no roles and has no exceptions. */
         public Employee(String name, Set<String> departments, Set<String> projects, List<RoleAssignment> roles, Map<String, Object> custom) {
-            this(name, departments, projects, roles, custom, Set.of());
+            this(name, departments, projects, roles, custom, Set.of(), Map.of());
         }
 
         public Employee {
@@ -107,13 +122,19 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             roles = List.copyOf(roles);
             custom = new Facts(custom).values();
             mayGive = Set.copyOf(mayGive);
+            exceptions = exceptions.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> Set.copyOf(e.getValue())));
         }
 
         boolean has(Ask ask) {
             return switch (ask) {
                 case Place place -> (place.type() == ScopeType.DEPARTMENT ? departments : projects).contains(place.id());
                 case RoleAssignment role -> roles.contains(role);
+                case Reading reading -> exceptions.containsKey(reading.document());
             };
+        }
+
+        Employee withExceptions(Map<String, Set<String>> changed) {
+            return new Employee(name, departments, projects, roles, custom, mayGive, changed);
         }
 
         Employee with(Ask ask) {
@@ -123,8 +144,9 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             switch (ask) {
                 case Place place -> (place.type() == ScopeType.DEPARTMENT ? departments : projects).add(place.id());
                 case RoleAssignment role -> roles.add(role);
+                case Reading reading -> throw new IllegalArgumentException("An exception needs the rules it bypasses");
             }
-            return new Employee(name, departments, projects, roles, custom, mayGive);
+            return new Employee(name, departments, projects, roles, custom, mayGive, exceptions);
         }
     }
 
@@ -195,10 +217,22 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             for (var id : resource.projects()) find(projects, id);
         }
         for (var rule : rules) PolicyCheck.check(rule, attributes);
+        var ruleIds = rules.stream().map(Rule::id).collect(Collectors.toSet());
+        for (var employee : employees.values()) for (var exception : employee.exceptions().entrySet()) {
+            find(resources, exception.getKey());
+            if (!ruleIds.containsAll(exception.getValue())) throw new IllegalArgumentException("An exception names an unknown policy");
+        }
         for (var request : pending) {
             find(employees, request.requestedBy());
+            var person = find(employees, request.employee());
+            if (request.ask() instanceof Reading(var employee, var document)) {
+                find(resources, document);
+                if (!employee.equals(request.employee())) throw new IllegalArgumentException("An exception is for the person who needs it");
+                // Someone with an exception can ask again, because a newer rule may stand in the way.
+                continue;
+            }
             checkExists(request.ask(), departments, projects, roles);
-            if (find(employees, request.employee()).has(request.ask())) throw new IllegalArgumentException("Nothing to ask for");
+            if (person.has(request.ask())) throw new IllegalArgumentException("Nothing to ask for");
         }
         if (pending.stream().map(r -> List.of(r.employee(), r.ask())).distinct().count() < pending.size())
             throw new IllegalArgumentException("Already requested");
@@ -212,12 +246,15 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 find(roles, role);
                 scope.ifPresent(id -> checkExists(new Place(type, id), departments, projects, roles));
             }
+            case Reading reading -> throw new IllegalArgumentException("Not a place or a role");
         }
     }
 
     /**
      * Applies the policies, with one protected exception. An administrator can always administer the company,
-     * whatever the policies say, so no change can lock everyone out. The exception does not cover documents.
+     * whatever the policies say, so no change can lock everyone out. That does not cover documents.
+     *
+     * <p>An approved exception opens one document for one person. It lets them past the required rules it names.
      */
     public Result decide(Request request, Mode mode) {
         var facts = facts(request);
@@ -226,8 +263,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         if (isProtected) trace.add(new Check("Protected administrator rule", Kind.GRANT, Outcome.PASSED));
         if (isProtected && mode == Mode.STANDARD) return new Result(Decision.PERMIT, trace);
 
-        var policies = rules.stream().filter(Rule::enabled).map(r -> new Policy<Facts>(
-                r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate)).toList();
+        var exception = request.action().equals("read") ? employees.get(request.employee()).exceptions().get(request.resource().orElseThrow()) : null;
+        var policies = new ArrayList<Policy<Facts>>();
+        for (var r : rules) if (r.enabled()) policies.add(new Policy<>(r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate,
+                exception != null && exception.contains(r.id()) && r.kind() == Kind.REQUIREMENT));
+        if (exception != null) policies.add(new Policy<>("Approved exception", Kind.GRANT, f -> Truth.TRUE, f -> Truth.TRUE));
         var result = AuthorizationEngine.evaluate(facts, policies, mode);
         trace.addAll(result.trace());
         return new Result(isProtected ? Decision.PERMIT : result.decision(), trace);
@@ -245,6 +285,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var expected = switch (request.action()) {
             case APPROVE_MEMBERS -> request.ask().filter(Place.class::isInstance).isPresent();
             case APPROVE_ROLES -> request.ask().filter(RoleAssignment.class::isInstance).isPresent();
+            case APPROVE_ACCESS -> request.ask().filter(Reading.class::isInstance).isPresent();
             default -> request.ask().isEmpty();
         };
         if (!expected) throw new IllegalArgumentException(request.action() + " was asked about the wrong thing");
@@ -335,6 +376,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         if (action.equals(APPROVE_MEMBERS)) return !approvablePlaces(employee, date).isEmpty();
         if (action.equals(APPROVE_ROLES)) return roles.keySet().stream().flatMap(role -> places().map(p -> new RoleAssignment(role, p.type(), Optional.of(p.id()))))
                 .anyMatch(role -> mayApprove(employee, role, date));
+        if (action.equals(APPROVE_ACCESS)) return resources.keySet().stream().anyMatch(id -> oversees(employee, id, date));
         return decide(new Request(employee, action, Optional.empty(), Optional.empty(), date), Mode.STANDARD).decision() == Decision.PERMIT;
     }
 
@@ -353,6 +395,9 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
      * managers of the department that runs it and of those above. Putting someone in charge of a place takes someone
      * above that place, or the current manager would choose who replaces them. Any other role in a place belongs to
      * the people in charge there. Nobody but an administrator covers the whole company.
+     *
+     * <p>A document belongs to the people in charge of the department or project that owns it. A person's own document
+     * is theirs first, then belongs to those in charge of their departments. Nobody is in charge of their own request.
      */
     public List<List<String>> inCharge(Ask ask) {
         return switch (ask) {
@@ -371,8 +416,44 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 var above = place.type() == ScopeType.DEPARTMENT ? find(departments, place.id()).parent() : find(projects, place.id()).department();
                 yield above.map(id -> inCharge(new Place(ScopeType.DEPARTMENT, id))).orElse(List.of());
             }
+            case Reading reading -> {
+                var document = find(resources, reading.document());
+                var levels = switch (document.ownerType()) {
+                    case DEPARTMENT -> inCharge(new Place(ScopeType.DEPARTMENT, document.owner()));
+                    case PROJECT -> inCharge(new Place(ScopeType.PROJECT, document.owner()));
+                    case EMPLOYEE -> Stream.concat(Stream.of(List.of(document.owner())), employees.get(document.owner()).departments().stream().sorted()
+                            .flatMap(id -> inCharge(new Place(ScopeType.DEPARTMENT, id)).stream())).toList();
+                };
+                yield levels.stream().map(level -> level.stream().filter(id -> !id.equals(reading.employee())).toList())
+                        .filter(level -> !level.isEmpty()).toList();
+            }
         };
     }
+
+    /** Whether this person may answer requests for this document at all. They must know that it exists. */
+    public boolean oversees(String employee, String document, LocalDate date) {
+        // An empty name stands for anyone who might ask.
+        return decide(Request.administer(employee, APPROVE_ACCESS, Optional.empty(), Optional.of(new Reading("", document)), date), Mode.STANDARD)
+                .decision() == Decision.PERMIT && (canSee(employee, document, date) || mayAdminister(employee, "inspect_access", date));
+    }
+
+    /** The ids of the required rules that stop this person from reading this document now, in order. */
+    public Set<String> obstacles(Reading reading, LocalDate date) {
+        var facts = facts(new Request(reading.employee(), "read", Optional.of(reading.document()), Optional.empty(), date));
+        var found = new LinkedHashSet<String>();
+        for (var rule : rules) if (rule.enabled() && rule.kind() == Kind.REQUIREMENT) {
+            var outcome = AuthorizationEngine.evaluate(facts, List.of(new Policy<Facts>(rule.name(), rule.kind(), rule.applies()::evaluate,
+                    rule.condition()::evaluate)), Mode.EXPLAIN).trace().getFirst().outcome();
+            if (AuthorizationEngine.blocks(outcome)) found.add(rule.id());
+        }
+        return found;
+    }
+
+    /** Such as ", past “Employee training”". Empty when an exception bypasses nothing. */
+    String past(Set<String> ids) { return ids.isEmpty() ? "" : ", past “" + String.join("” and “", ruleNames(ids)) + "”"; }
+
+    /** The names of these rules, in the order in which they are checked. */
+    public List<String> ruleNames(Set<String> ids) { return rules.stream().filter(r -> ids.contains(r.id())).map(Rule::name).toList(); }
 
     private List<String> departmentsOver(Place place) {
         if (place.type() == ScopeType.DEPARTMENT) return path(departments, place.id());
@@ -383,14 +464,26 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return employees.keySet().stream().filter(id -> employees.get(id).has(role)).sorted().toList();
     }
 
-    /** Includes stepping in for someone nearer. */
+    /**
+     * Includes stepping in for someone nearer. Letting someone past a required rule takes a right of its own.
+     * Only an administrator can answer their own request, because nobody may be left to ask.
+     */
     public boolean mayApprove(String employee, Ask ask, LocalDate date) {
+        if (ask instanceof Reading reading) return (!employee.equals(reading.employee()) || isAdministrator(employee))
+                && oversees(employee, reading.document(), date)
+                && (obstacles(reading, date).isEmpty() || mayAdminister(employee, BYPASS_RULES, date));
         if (ask instanceof RoleAssignment role && role.role().equals(ADMINISTRATOR) && !isAdministrator(employee)) return false;
         return decide(Request.administer(employee, approval(ask), Optional.empty(), Optional.of(ask), date), Mode.STANDARD)
                 .decision() == Decision.PERMIT;
     }
 
-    static String approval(Ask ask) { return ask instanceof Place ? APPROVE_MEMBERS : APPROVE_ROLES; }
+    static String approval(Ask ask) {
+        return switch (ask) {
+            case Place place -> APPROVE_MEMBERS;
+            case RoleAssignment role -> APPROVE_ROLES;
+            case Reading reading -> APPROVE_ACCESS;
+        };
+    }
 
     /**
      * The people whose answer this normally is, which is the nearest level where anyone may approve. Someone who may not,
@@ -431,11 +524,12 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return find(roles, role.role()) + role.scope().map(id -> " of " + nameOf(new Place(role.type(), id))).orElse(" across the company");
     }
 
-    /** Such as "Maya joining Backend" or "Hana as Manager of Backend". */
+    /** Such as "Maya joining Backend", "Hana as Manager of Backend" or "Sally reading Hermes Budget". */
     public String describe(Pending request) {
         return find(employees, request.employee()).name() + switch (request.ask()) {
             case Place place -> " joining " + nameOf(place);
             case RoleAssignment role -> " as " + nameOf(role);
+            case Reading reading -> " reading " + find(resources, reading.document()).name();
         };
     }
 
@@ -448,7 +542,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /** Replaces the roles that this person may give out. */
     public Company setGiving(String id, Set<String> mayGive) {
         var p = find(employees, id);
-        return savePerson(id, new Employee(p.name(), p.departments(), p.projects(), p.roles(), p.custom(), mayGive));
+        return savePerson(id, new Employee(p.name(), p.departments(), p.projects(), p.roles(), p.custom(), mayGive, p.exceptions()));
     }
 
     /** Gives the role at once if the actor needs nobody else. Otherwise it waits as a request. */
@@ -463,7 +557,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var remaining = new ArrayList<>(find(employees, employee).roles());
         if (!remaining.remove(role)) throw new IllegalArgumentException("Not assigned");
         var p = employees.get(employee);
-        return savePerson(employee, new Employee(p.name(), p.departments(), p.projects(), remaining, p.custom(), p.mayGive()));
+        return savePerson(employee, new Employee(p.name(), p.departments(), p.projects(), remaining, p.custom(), p.mayGive(), p.exceptions()));
     }
 
     /** Adds the person, or replaces the one with this id. Requests for what they now have are settled. */
@@ -471,7 +565,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var changed = new HashMap<>(employees);
         changed.put(id, person);
         return new Company(departments, projects, roles, attributes, changed, resources, rules,
-                pending.stream().filter(r -> !r.employee().equals(id) || !person.has(r.ask())).collect(Collectors.toSet()));
+                pending.stream().filter(r -> !r.employee().equals(id) || r.ask() instanceof Reading || !person.has(r.ask())).collect(Collectors.toSet()));
     }
 
     /**
@@ -487,7 +581,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var departments = new HashSet<>(proposed.departments());
         var projects = new HashSet<>(proposed.projects());
         for (var place : waiting) (place.type() == ScopeType.DEPARTMENT ? departments : projects).remove(place.id());
-        var saved = savePerson(id, new Employee(proposed.name(), departments, projects, proposed.roles(), proposed.custom(), proposed.mayGive()));
+        var saved = savePerson(id, new Employee(proposed.name(), departments, projects, proposed.roles(), proposed.custom(), proposed.mayGive(), proposed.exceptions()));
         return saved.withPending(Stream.concat(saved.pending.stream(), waiting.stream().filter(place -> request(id, place).isEmpty())
                 .map(place -> new Pending(id, place, actor))).toList());
     }
@@ -496,9 +590,29 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return pending.stream().filter(r -> r.employee().equals(employee) && r.ask().equals(ask)).findFirst();
     }
 
-    /** The person gets what was asked for, which also settles the request. */
-    public Company approve(String employee, Ask ask) {
+    /** Asks for an exception. It always waits, even for someone who could approve it, so that every one is answered. */
+    public Company requestReading(String employee, String document, LocalDate date) {
+        if (allowed(employee, "read", document, date).isPresent()) throw new IllegalArgumentException("You can already read this document");
+        return withPending(Stream.concat(pending.stream(), Stream.of(new Pending(employee, new Reading(employee, document), employee))).toList());
+    }
+
+    public Company endException(String employee, String document) {
+        var remaining = new HashMap<>(find(employees, employee).exceptions());
+        if (remaining.remove(document) == null) throw new IllegalStateException("This exception has already ended");
+        return savePerson(employee, employees.get(employee).withExceptions(remaining));
+    }
+
+    /** The person gets what was asked for, which also settles the request. An exception covers only what stops them today. */
+    public Company approve(String employee, Ask ask, LocalDate date) {
         waiting(employee, ask);
+        if (ask instanceof Reading reading) {
+            var person = find(employees, employee);
+            if (allowed(employee, "read", reading.document(), date).isPresent())
+                throw new IllegalStateException(person.name() + " can already read this. Decline the request instead");
+            var exceptions = new HashMap<>(person.exceptions());
+            exceptions.put(reading.document(), obstacles(reading, date));
+            return decline(employee, ask).savePerson(employee, person.withExceptions(exceptions));
+        }
         return savePerson(employee, find(employees, employee).with(ask));
     }
 
@@ -539,16 +653,31 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         find(resources, id);
         var changed = new HashMap<>(resources);
         changed.remove(id);
-        return new Company(departments, projects, roles, attributes, employees, changed, rules, pending);
+        return new Company(departments, projects, roles, attributes, updated(p -> {
+            var exceptions = new HashMap<>(p.exceptions());
+            exceptions.remove(id);
+            return exceptions;
+        }), changed, rules, pending.stream().filter(r -> !(r.ask() instanceof Reading reading && reading.document().equals(id))).collect(Collectors.toSet()));
     }
 
-    /** Replaces the policy with the same id in place, or adds a new one at the end. */
+    private Map<String, Employee> updated(Function<Employee, Map<String, Set<String>>> exceptions) {
+        return employees.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().withExceptions(exceptions.apply(e.getValue()))));
+    }
+
+    /**
+     * Replaces the policy with the same id in place, or adds a new one at the end. When its logic changes, exceptions
+     * stop covering it, because whoever approved them agreed to bypass something else.
+     */
     public Company savePolicy(Rule rule) {
         var changed = new ArrayList<>(rules);
         int index = rules.stream().map(Rule::id).toList().indexOf(rule.id());
         if (index < 0) changed.add(rule);
         else changed.set(index, rule);
-        return new Company(departments, projects, roles, attributes, employees, resources, changed, pending);
+        boolean same = index >= 0 && rules.get(index).kind() == rule.kind() && rules.get(index).applies().equals(rule.applies())
+                && rules.get(index).condition().equals(rule.condition());
+        return new Company(departments, projects, roles, attributes, same ? employees : updated(p -> p.exceptions().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().stream().filter(id -> !id.equals(rule.id())).collect(Collectors.toSet())))),
+                resources, changed, pending);
     }
 
     /** Returns a new snapshot with one department under a different parent, or top level when empty. */

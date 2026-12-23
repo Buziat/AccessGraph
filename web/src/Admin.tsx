@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
-import { approval, byPerson, list, summary, withoutEffect } from './effects';
+import { approval, byPerson, list, quoted, summary, withoutEffect } from './effects';
 import { Logic, Policies } from './Policies';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
@@ -69,6 +69,7 @@ export function Admin({ simulation, viewAs, loaded, permissions, section, onSect
       </nav>
       <div className="panel">
         {shown === 'Requests' && <Requests requests={company.requests} propose={propose} />}
+        {shown === 'Requests' && company.exceptions.length > 0 && <Exceptions exceptions={company.exceptions} propose={propose} />}
         {shown === 'Departments' && <Departments company={company} propose={propose} />}
         {shown === 'People' && (
           <People
@@ -115,6 +116,33 @@ function Requests({ requests, propose }: { requests: PendingRequest[]; propose: 
   );
 }
 
+/** Exceptions stay until someone ends them, even when their holder changes jobs. */
+function Exceptions({ exceptions, propose }: { exceptions: Company['exceptions']; propose: Propose }) {
+  return (
+    <section aria-labelledby="exceptions">
+      <h2 id="exceptions">Exceptions in effect</h2>
+      <p className="detail">Each lets one person read one document until someone ends it.</p>
+      <ul className="rows">
+        {exceptions.map((e) => {
+          const title = `End the exception that lets ${e.name} read ${e.documentName}`;
+          return (
+            <li key={`${e.employee} ${e.document}`}>
+              <span>
+                {e.name} reading {e.documentName}
+                <br />
+                <span className="detail">{e.bypassed.length > 0 ? `Goes past ${quoted(e.bypassed)}` : 'Bypasses no required rule'}</span>
+              </span>
+              <button aria-label={title} onClick={() => propose(title, { type: 'end_exception', employee: e.employee, document: e.document })}>
+                End
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function RequestList({ requests, propose }: { requests: PendingRequest[]; propose: Propose }) {
   const answer = (type: 'approve' | 'decline', r: PendingRequest): Change => ({
     type,
@@ -122,6 +150,7 @@ function RequestList({ requests, propose }: { requests: PendingRequest[]; propos
     role: r.role,
     scopeType: r.scopeType,
     scope: r.scope,
+    document: r.document,
   });
   return (
     <ul className="rows">
@@ -130,13 +159,14 @@ function RequestList({ requests, propose }: { requests: PendingRequest[]; propos
         const title = (verb: string) => (instead ? instead + verb.toLowerCase() : verb) + ` ${r.text}`;
         const decline = r.canApprove ? 'Decline' : 'Take back';
         return (
-          <li key={`${r.employee} ${r.role} ${r.scopeType} ${r.scope}`}>
+          <li key={`${r.employee} ${r.role} ${r.scopeType} ${r.scope} ${r.document}`}>
             <span>
               {r.text}
               <br />
               <span className="detail">
                 Asked by {r.requestedBy}
                 {(!r.canApprove || r.steppingIn) && `, waiting for ${approval(r.approvers)}`}
+                {r.bypassed.length > 0 && `. Goes past ${quoted(r.bypassed)}`}
               </span>
             </span>
             <span className="answers">
@@ -452,6 +482,12 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
             ))}
           </ul>
         </div>
+      )}
+      {preview && preview.bypassed.length > 0 && (
+        <p className="missing">
+          {change.type === 'request_access' ? 'Approval would bypass' : 'This bypasses'} {quoted(preview.bypassed)}, for this
+          person and this document only.
+        </p>
       )}
       {preview?.waiting.map((w) => (
         <p key={w.request} className="missing">

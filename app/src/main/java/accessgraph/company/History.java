@@ -70,10 +70,22 @@ public final class History {
             entries.add(new Entry(Kind.ROLE_GIVEN, "Made " + now.name() + " " + after.nameOf(role), Optional.of(id), Optional.of(role)));
         for (var role : old.roles()) if (!now.roles().contains(role))
             entries.add(new Entry(Kind.ROLE_TAKEN, "Took the role " + after.nameOf(role) + " from " + now.name(), Optional.of(id), Optional.of(role)));
+        exceptions(entries, now.name(), old.exceptions(), now.exceptions(), after);
         for (var role : new TreeSet<>(now.mayGive())) if (!old.mayGive().contains(role))
             entries.add(new Entry(Kind.RIGHT_GIVEN, "Let " + now.name() + " give out the role " + after.roles().get(role), Optional.of(id), right(role)));
         for (var role : new TreeSet<>(old.mayGive())) if (!now.mayGive().contains(role))
             entries.add(new Entry(Kind.RIGHT_TAKEN, "Stopped " + now.name() + " from giving out the role " + after.roles().get(role), Optional.of(id), right(role)));
+    }
+
+    private static void exceptions(List<Entry> entries, String name, Map<String, Set<String>> before, Map<String, Set<String>> after, Company company) {
+        for (var id : ids(before, after)) {
+            // Removing the document ends its exceptions, and has an entry of its own.
+            if (!company.resources().containsKey(id) || Objects.equals(before.get(id), after.get(id))) continue;
+            var document = company.resources().get(id).name();
+            if (!after.containsKey(id)) other(entries, "Ended the exception that let " + name + " read " + document);
+            else other(entries, (before.containsKey(id) ? "Changed the exception that lets " : "Made an exception that lets ") + name + " read " + document
+                    + company.past(after.get(id)));
+        }
     }
 
     static Optional<RoleAssignment> right(String role) { return Optional.of(new RoleAssignment(role, ScopeType.COMPANY, Optional.empty())); }
@@ -87,7 +99,12 @@ public final class History {
         for (var r : after.pending()) if (!before.pending().contains(r)) other(entries, "Asked for " + after.describe(r));
         for (var r : before.pending()) {
             var person = after.employees().get(r.employee());
-            if (after.pending().contains(r) || person == null || person.has(r.ask())) continue;
+            if (after.pending().contains(r) || person == null) continue;
+            // An exception can be there already while its holder asks again, so look for one that changed.
+            if (r.ask() instanceof Reading reading) {
+                if (!after.resources().containsKey(reading.document())
+                        || !person.exceptions().equals(before.employees().get(r.employee()).exceptions())) continue;
+            } else if (person.has(r.ask())) continue;
             // Removing the person who asked also removes their requests.
             var ended = !after.employees().containsKey(r.requestedBy()) ? "Dropped" : ownRequest ? "Took back" : "Declined";
             other(entries, ended + " the request for " + before.describe(r));

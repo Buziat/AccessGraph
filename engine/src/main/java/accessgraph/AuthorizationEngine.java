@@ -13,18 +13,29 @@ public final class AuthorizationEngine {
     public enum Kind { REQUIREMENT, GRANT }
     public enum Truth { TRUE, FALSE, UNKNOWN }
     public enum Decision { PERMIT, DENY }
-    public enum Outcome { PASSED, FAILED, UNKNOWN_TARGET, UNKNOWN_CONDITION, NOT_APPLICABLE, SKIPPED }
+    /** Waived means that the requirement was not met and an exception lets this one request past it. */
+    public enum Outcome { PASSED, FAILED, UNKNOWN_TARGET, UNKNOWN_CONDITION, NOT_APPLICABLE, SKIPPED, WAIVED }
 
     public record Policy<T>(String name, Kind kind, Function<T, Truth> applies,
-                            Function<T, Truth> condition) {
+                            Function<T, Truth> condition, boolean waived) {
+        public Policy(String name, Kind kind, Function<T, Truth> applies, Function<T, Truth> condition) {
+            this(name, kind, applies, condition, false);
+        }
+
         public Policy {
             if (Objects.requireNonNull(name).isBlank()) throw new IllegalArgumentException("Empty name");
             Objects.requireNonNull(kind);
             Objects.requireNonNull(applies);
             Objects.requireNonNull(condition);
+            if (waived && kind != Kind.REQUIREMENT) throw new IllegalArgumentException("Only a requirement can be waived");
         }
 
         Outcome check(T request) {
+            var outcome = evaluate(request);
+            return waived && blocks(outcome) ? Outcome.WAIVED : outcome;
+        }
+
+        private Outcome evaluate(T request) {
             return switch (applies.apply(request)) {
                 case FALSE -> Outcome.NOT_APPLICABLE;
                 case UNKNOWN -> Outcome.UNKNOWN_TARGET;
@@ -42,6 +53,11 @@ public final class AuthorizationEngine {
         public Result { trace = List.copyOf(trace); }
     }
 
+    /** Whether a requirement with this outcome refuses the request. Missing information refuses it too. */
+    public static boolean blocks(Outcome outcome) {
+        return outcome == Outcome.FAILED || outcome == Outcome.UNKNOWN_TARGET || outcome == Outcome.UNKNOWN_CONDITION;
+    }
+
     public static <T> Result evaluate(T request, List<Policy<T>> policies, Mode mode) {
         Objects.requireNonNull(request);
         Objects.requireNonNull(mode);
@@ -52,7 +68,7 @@ public final class AuthorizationEngine {
             if (rule.kind() != Kind.REQUIREMENT) continue;
             var outcome = rule.check(request);
             trace.add(new Check(rule.name(), rule.kind(), outcome));
-            if (outcome != Outcome.PASSED && outcome != Outcome.NOT_APPLICABLE) blocked = true;
+            if (blocks(outcome)) blocked = true;
         }
 
         boolean matched = false;

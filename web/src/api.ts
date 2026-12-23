@@ -17,7 +17,8 @@ export type Chart = {
   policies: number;
 };
 export type Access = { action: string; allowed: boolean; project: string | null };
-export type Doc = { id: string; name: string; type: string; sensitivity: string; access: Access[] };
+/** The request is the one this person made to read it, while nobody has answered. */
+export type Doc = { id: string; name: string; type: string; sensitivity: string; access: Access[]; request: PendingRequest | null };
 export type Profile = {
   name: string;
   departments: string[];
@@ -25,7 +26,7 @@ export type Profile = {
   roles: { role: string; scope: string | null }[];
   attributes: { label: string; value: unknown }[];
 };
-export type Outcome = 'PASSED' | 'FAILED' | 'UNKNOWN_TARGET' | 'UNKNOWN_CONDITION' | 'NOT_APPLICABLE' | 'SKIPPED';
+export type Outcome = 'PASSED' | 'FAILED' | 'UNKNOWN_TARGET' | 'UNKNOWN_CONDITION' | 'NOT_APPLICABLE' | 'SKIPPED' | 'WAIVED';
 export type Check = { name: string; kind: 'REQUIREMENT' | 'GRANT'; outcome: Outcome };
 export type Result = { decision: 'PERMIT' | 'DENY'; trace: Check[] };
 
@@ -49,12 +50,15 @@ export type DocumentDetails = {
   owner: string;
   projects: string[];
 };
-/** Waits for any one of the approvers, or for an administrator when there are none. Without a role, it is about joining. */
+/** Waits for any one of the approvers, or for an administrator when there are none. It is about reading a document, getting a role or, without either, joining. */
 export type PendingRequest = {
   employee: string;
   role: string | null;
-  scopeType: ScopeType;
+  scopeType: ScopeType | null;
   scope: string | null;
+  document: string | null;
+  /** The required rules that approving would bypass. */
+  bypassed: string[];
   text: string;
   requestedBy: string;
   approvers: string[];
@@ -72,6 +76,7 @@ export type Report = {
     departments: string[];
     projects: string[];
     rights: string[];
+    exceptions: string[];
     /** One list of actions per document, in the same order. Empty means hidden. */
     access: string[][];
   }[];
@@ -106,6 +111,8 @@ export type Company = {
   assignableRoles: string[];
   /** The requests this person can answer or made themselves. */
   requests: PendingRequest[];
+  /** The exceptions this person can end. */
+  exceptions: { employee: string; name: string; document: string; documentName: string; bypassed: string[] }[];
 };
 /** The stored logic of a policy, put into words by the server. */
 export type PolicyText = { name: string; kind: 'REQUIREMENT' | 'GRANT'; applies: string; condition: string };
@@ -129,7 +136,16 @@ export type Change =
       projects: string[];
       attributes: Record<string, unknown>;
     }
-  | { type: 'approve' | 'decline'; employee: string; role: string | null; scopeType: ScopeType; scope: string | null }
+  | {
+      type: 'approve' | 'decline';
+      employee: string;
+      role: string | null;
+      scopeType: ScopeType | null;
+      scope: string | null;
+      document: string | null;
+    }
+  | { type: 'request_access'; document: string }
+  | { type: 'end_exception'; employee: string; document: string }
   | { type: 'remove_person'; person: string }
   | {
       type: 'save_document';
@@ -158,6 +174,8 @@ export type Preview = {
   policy: PolicyText | null;
   /** People who fit a new policy and are still refused, listed under each required rule that refuses them. */
   blocked: { policy: string; people: string[] }[];
+  /** The required rules that an exception goes past, or would if this request were approved. */
+  bypassed: string[];
   partial: boolean;
   token: string;
 };

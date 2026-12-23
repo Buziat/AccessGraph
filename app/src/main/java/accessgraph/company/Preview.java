@@ -8,22 +8,25 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import accessgraph.AuthorizationEngine;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
-import accessgraph.AuthorizationEngine.Outcome;
-import accessgraph.company.Company.Rule;
+import accessgraph.company.Company.*;
 
 /**
  * Who would gain or lose access. The policy is null unless the change adds or alters one. The token identifies this
- * change with exactly what is shown. Blocked explains why a policy that gives access gives some people none. Confirming sends it back, so a confirmation cannot apply to something nobody was shown.
+ * change with exactly what is shown. Blocked explains why a policy that gives access gives some people none.
+ * Bypassed names the required rules that an exception goes past, or would if a request for it were approved. Confirming sends it back, so a confirmation cannot apply to something nobody was shown.
  *
  * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
  * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
-public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText policy, List<Blocked> blocked, boolean partial, String token) {
+public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText policy, List<Blocked> blocked, List<String> bypassed,
+                      boolean partial, String token) {
     /** The document is null when the effect concerns administering the company. Roles and places are listed by name. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
@@ -62,7 +65,13 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
         var policy = rule.map(r -> PolicyText.of(r, after, documents)).orElse(null);
         // Why someone is refused can reveal their record, so a partial preview leaves it out.
         var blocked = partial ? List.<Blocked>of() : rule.map(r -> blocked(r, after, date)).orElse(List.of());
-        return new Preview(List.copyOf(effects), waiting, policy, blocked, partial, token(change, List.of(effects, waiting, blocked), policy));
+        var bypassed = switch (change) {
+            case Change.RequestAccess ask -> after.ruleNames(after.obstacles(new Reading(actor, ask.wanted()), date));
+            case Change.Approve(var employee, Reading reading) -> after.ruleNames(after.employees().get(employee).exceptions().get(reading.document()));
+            default -> List.<String>of();
+        };
+        return new Preview(List.copyOf(effects), waiting, policy, blocked, bypassed, partial,
+                token(change, List.of(effects, waiting, blocked, bypassed), policy));
     }
 
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {
@@ -75,7 +84,7 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
             var has = access(company, employee, document, date);
             for (var action : Company.DOCUMENT_ACTIONS) if (!has.contains(action)) alone.allowed(employee, action, document, date)
                     .ifPresent(request -> company.decide(request, Mode.EXPLAIN).trace().stream()
-                            .filter(c -> c.kind() == Kind.REQUIREMENT && c.outcome() != Outcome.PASSED && c.outcome() != Outcome.NOT_APPLICABLE)
+                            .filter(c -> c.kind() == Kind.REQUIREMENT && AuthorizationEngine.blocks(c.outcome()))
                             .forEach(c -> people.computeIfAbsent(c.name(), name -> new TreeSet<>()).add(employee)));
         }
         return people.entrySet().stream().map(e -> new Blocked(e.getKey(),
@@ -109,10 +118,15 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
         // "May assign roles" would hide the difference between giving out one harmless role and giving out all of them.
         // The same goes for approving members. Whoever approves those also approves roles there, so roles are not repeated.
         var rights = new ArrayList<>(Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
-                .filter(a -> !Set.of(Company.ASSIGN_ROLES, Company.APPROVE_MEMBERS, Company.APPROVE_ROLES).contains(a))
+                .filter(a -> !Set.of(Company.ASSIGN_ROLES, Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS).contains(a))
                 .filter(a -> company.mayAdminister(employee, a, date)).toList());
         for (var role : company.assignableRoles(employee, date)) rights.add("assign_role:" + company.roles().get(role));
-        for (var place : company.approvablePlaces(employee, date)) rights.add("approve_members:" + company.nameOf(place));
+        var places = company.approvablePlaces(employee, date);
+        for (var place : places) rights.add("approve_members:" + company.nameOf(place));
+        // Whoever approves members of a place normally answers for its documents too. Lists only the ones that differ.
+        company.resources().entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .filter(e -> places.stream().noneMatch(p -> p.id().equals(e.getValue().owner()) && p.type().name().equals(e.getValue().ownerType().name())))
+                .filter(e -> company.oversees(employee, e.getKey(), date)).forEach(e -> rights.add("approve_access:" + e.getValue().name()));
         return rights;
     }
 

@@ -16,6 +16,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
@@ -29,7 +31,8 @@ import accessgraph.company.SampleCompany;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Sends real HTTP requests to a running server that uses the accessgraph_test database. */
+/** Sends real HTTP requests to a running server that uses the accessgraph_test database. Each test has its own company, so they can overlap. */
+@Execution(ExecutionMode.CONCURRENT)
 @SpringBootTest(classes = AccessGraphApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class ApiTest {
@@ -125,9 +128,9 @@ class ApiTest {
 
     @Test
     void theInterfaceFollowsThePerson() throws Exception {
-        assertEquals("[\"approve_members\",\"approve_roles\",\"assign_roles\",\"edit_attributes\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
+        assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\",\"assign_roles\",\"bypass_rules\",\"edit_attributes\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
-        assertEquals("[\"approve_members\",\"approve_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[]", send("GET", simulation + "/permissions", "hana", null).body().toString());
         // Empty brackets mean the document is visible and locked. The forecast is missing, not locked.
         assertEquals(List.of("api[read, approve]", "banana-plan[read, approve]", "handbook[read]", "hermes-budget[]",
@@ -277,7 +280,7 @@ class ApiTest {
         expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
-        assertEquals("[\"approve_members\",\"approve_roles\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[\"contributor\",\"hr\",\"lead\",\"manager\",\"software-engineer\"]",
                 send("GET", simulation + "/administration", "sally", null).body().get("assignableRoles").toString());
     }
@@ -710,6 +713,111 @@ class ApiTest {
         assertEquals(List.of(), requests("bob"));
     }
 
+    private static String reading(String type, String person, String document) {
+        return "{\"type\":\"" + type + "\"" + (person == null ? "" : ",\"employee\":\"" + person + "\"") + ",\"document\":\"" + document + "\"}";
+    }
+
+    private JsonNode found(String viewAs, String document) throws Exception {
+        for (var d : send("GET", simulation + "/documents", viewAs, null).body()) if (d.get("id").stringValue().equals(document)) return d;
+        throw new AssertionError(document + " is hidden");
+    }
+
+    /** Step 25. Sally works on Hermes and does not lead it, so a required rule keeps its budget from her. */
+    @Test
+    void anExceptionOpensOneDocument() throws Exception {
+        var ask = reading("request_access", null, "hermes-budget");
+        var approve = reading("approve", "sally", "hermes-budget");
+        var shown = preview("sally", ask).body();
+        assertEquals("[]", shown.get("effects").toString());
+        assertEquals("[\"Only project leads use budgets\"]", shown.get("bypassed").toString());
+        assertEquals("[{\"request\":\"Sally reading Hermes Budget\",\"approvers\":[]}]", shown.get("waiting").toString());
+        assertTrue(found("sally", "hermes-budget").get("request").isNull());
+        expectChange(204, "sally", ask);
+        expectChange(400, "sally", ask);
+        assertEquals("DENY", decision("sally", "sally", "read", "hermes-budget"));
+        assertEquals("Sally reading Hermes Budget", found("sally", "hermes-budget").get("request").get("text").stringValue());
+        assertEquals(List.of("Sally reading Hermes Budget []"), requests("sally"));
+        assertEquals(List.of("Sally reading Hermes Budget []*"), requests("bob"));
+
+        // Neither she nor a colleague can answer. Omar cannot even see it, and learns nothing from trying.
+        for (var type : List.of("approve", "decline")) expectChange(403, "henry", reading(type, "sally", "hermes-budget"));
+        expectChange(403, "sally", approve);
+        assertEquals(preview("omar", approve.replace("hermes-budget", "nonsense")).body().toString().replace("nonsense", "hermes-budget"),
+                preview("omar", approve).body().toString());
+
+        var effects = preview("bob", approve).body();
+        assertEquals("[\"Only project leads use budgets\"]", effects.get("bypassed").toString());
+        assertEquals(1, effects.get("effects").size());
+        assertEquals("[\"read\"]", effects.get("effects").get(0).get("gained").toString());
+        expectChange(204, "bob", approve);
+        expectChange(409, "bob", approve);
+        assertTrue(documents("sally").contains("hermes-budget[read]"));
+        assertTrue(!documents("henry").contains("hermes-budget[read]"));
+        expectChange(400, "sally", ask);
+        var trace = send("POST", simulation + "/decisions", "sally",
+                "{\"employee\":\"sally\",\"action\":\"read\",\"resource\":\"hermes-budget\",\"mode\":\"explain\"}").body().get("trace").toString();
+        assertTrue(trace.contains("WAIVED") && trace.contains("Approved exception"), trace);
+
+        // It is listed for whoever can end it and in the overview, until someone does.
+        assertEquals(1, send("GET", simulation + "/administration", "bob", null).body().get("exceptions").size());
+        assertEquals(0, send("GET", simulation + "/administration", "omar", null).body().get("exceptions").size());
+        assertTrue(send("GET", simulation + "/access", "bob", null).body().toString().contains("Hermes Budget, past “Only project leads use budgets”"));
+        var end = reading("end_exception", "sally", "hermes-budget");
+        expectChange(403, "henry", end);
+        expectChange(204, "bob", end);
+        expectChange(409, "bob", end);
+        assertEquals("DENY", decision("sally", "sally", "read", "hermes-budget"));
+        assertEquals(List.of("Ended the exception that let Sally read Hermes Budget / Bob",
+                "Made an exception that lets Sally read Hermes Budget, past “Only project leads use budgets” / Bob for Sally",
+                "Asked for Sally reading Hermes Budget / Sally"), history(""));
+    }
+
+    /** Being in charge is enough until a required rule stands in the way. Then it also takes the right to bypass it. */
+    @Test
+    void bypassingARuleTakesARightOfItsOwn() throws Exception {
+        // Henry leads Hermes and could now approve its members.
+        expectChange(204, "bob", person("henry", "Henry", "sales", "{\"training_completed\":true}"));
+        expectChange(204, "bob", role("assign_role", "henry", "lead", "project", "hermes"));
+        expectChange(204, "sally", reading("request_access", null, "hermes-budget"));
+        assertEquals(List.of(), requests("henry"));
+        assertEquals(List.of("Sally reading Hermes Budget []*"), requests("bob"));
+        for (var type : List.of("approve", "decline")) expectChange(409, "henry", reading(type, "sally", "hermes-budget"));
+
+        var bypass = policy("henry-bypass", """
+                {"name": "Henry can bypass", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "bypass_rules"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "henry"}}}""");
+        var given = preview("bob", bypass).body().get("effects");
+        assertEquals("[\"bypass_rules\"]", given.get(0).get("gained").toString());
+        expectChange(204, "bob", bypass);
+        assertEquals(List.of("Sally reading Hermes Budget [\"Henry\"]*"), requests("henry"));
+        assertEquals(List.of("Sally reading Hermes Budget [\"Henry\"]~"), requests("bob"));
+        expectChange(204, "henry", reading("approve", "sally", "hermes-budget"));
+        assertEquals("PERMIT", decision("sally", "sally", "read", "hermes-budget"));
+        // Giving up your own exception needs nobody.
+        expectChange(204, "sally", reading("end_exception", "sally", "hermes-budget"));
+
+        // Without a rule in the way, whoever is in charge is enough. Sally leads Banana.
+        expectChange(204, "omar", reading("request_access", null, "banana-plan"));
+        assertEquals(List.of("Omar reading Banana Plan [\"Sally\"]*"), requests("sally"));
+        expectChange(204, "sally", reading("approve", "omar", "banana-plan"));
+        assertTrue(documents("omar").contains("banana-plan[read]"));
+        // Asking can be taken back, even after losing sight of the document.
+        expectChange(204, "sally", reading("request_access", null, "prototype"));
+        expectChange(204, "bob", role("remove_role", "sally", "manager", "department", "engineering"));
+        assertTrue(!documents("sally").contains("prototype[]"));
+        expectChange(204, "sally", reading("decline", "sally", "prototype"));
+        assertEquals("Took back the request for Sally reading Kiwi Prototype / Sally", history("").getFirst());
+        // An administrator is the only one who can answer their own request.
+        expectChange(204, "bob", reading("request_access", null, "hermes-plan"));
+        expectChange(204, "bob", reading("approve", "bob", "hermes-plan"));
+        assertEquals("PERMIT", decision("bob", "bob", "read", "hermes-plan"));
+        expectChange(400, "hana", reading("request_access", null, "forecast"));
+        assertEquals(preview("hana", reading("request_access", null, "nonsense")).body().toString().replace("nonsense", "forecast"),
+                preview("hana", reading("request_access", null, "forecast")).body().toString());
+        expectChange(400, "bob", "{\"type\":\"approve\",\"employee\":\"sally\",\"document\":\"api\",\"scopeType\":\"project\",\"scope\":\"kiwi\"}");
+    }
+
     /** Step 21. The right covers everyone, so whoever gives it out must be able to see it and withhold it. */
     @Test
     void recordingTrainingIsARightOfItsOwn() throws Exception {
@@ -750,7 +858,9 @@ class ApiTest {
     @Test
     void policiesAreWrittenAsSentences() throws Exception {
         var omarReads = sentence(false, "\"type\":\"PROJECT\",\"id\":\"kiwi\"", "\"read\"", "\"type\":\"DOCUMENT\",\"value\":\"forecast\"");
-        expectChange(403, "sally", omarReads);
+        // Without the right to edit policies. She cannot see the forecast either, and is told only that.
+        expectChange(403, "sally", omarReads.replace("forecast", "handbook"));
+        expectChange(400, "sally", omarReads);
         var shown = preview("bob", omarReads).body();
         assertEquals("Members of Kiwi can read the document Sales Forecast", shown.get("policy").get("name").stringValue());
         assertEquals("GRANT", shown.get("policy").get("kind").stringValue());
@@ -865,8 +975,8 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        // Six other rights, each of the six roles, and new members of nine departments and projects.
-        assertEquals(21, promoted.get(0).get("gained").size());
+        // Seven other rights, each of the six roles, and new members of nine departments and projects.
+        assertEquals(22, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");

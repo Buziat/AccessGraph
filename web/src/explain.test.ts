@@ -42,6 +42,13 @@ test('a request that nothing allows is denied by default', () => {
   expect(reason).toBe('No policy gives Omar this access.');
 });
 
+test('an exception never makes a rule look met', () => {
+  const waived = requirement('Budgets', 'WAIVED');
+  const { reason } = interpret('Sally', { decision: 'PERMIT', trace: [requirement('Training', 'PASSED'), waived, grant('Approved exception', 'PASSED')] });
+  expect(reason).toBe('Access comes from “Approved exception”. The approved exception goes past “Budgets”.');
+  expect(describe(waived).text).toBe('Not met, exception');
+});
+
 test('a grant that does not match is neutral, not an error', () => {
   expect(describe(grant('Project', 'FAILED')).tone).toBe('neutral');
   expect(describe(requirement('Training', 'FAILED')).tone).toBe('bad');

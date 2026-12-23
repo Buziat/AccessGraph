@@ -53,7 +53,7 @@ class CompanyStoreTest {
     void delete() {
         store.delete(first);
         store.delete(second);
-        for (var table : List.of("departments", "users", "role_assignments", "role_givers", "pending_requests", "history", "resources", "resource_projects",
+        for (var table : List.of("departments", "users", "role_assignments", "role_givers", "pending_requests", "exceptions", "exception_rules", "history", "resources", "resource_projects",
                 "policies", "policy_attribute_dependencies")) {
             assertEquals(0, db.sql("SELECT count(*) FROM " + table + " WHERE simulation_id IN (:ids)")
                     .param("ids", List.of(first, second)).query(Integer.class).single());
@@ -216,7 +216,7 @@ class CompanyStoreTest {
         // Hana waits for two places, and Sally asked for one of them. Removing Sally removes her request.
         var waiting = expected.proposePerson("hana", new Employee("Hana", Set.of("hardware", "sales"), Set.of(), List.of(), Map.of()), "omar", SampleCompany.TODAY)
                 .proposePerson("hana", new Employee("Hana", Set.of("hardware"), Set.of("banana"), List.of(), Map.of()), "omar", SampleCompany.TODAY)
-                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of(), Set.of("lead", "hr")), "sally", SampleCompany.TODAY)
+                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of(), Set.of("lead", "hr"), Map.of()), "sally", SampleCompany.TODAY)
                 .proposeRole("hana", new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("kiwi")), "maya", SampleCompany.TODAY)
                 .proposeRole("hana", new RoleAssignment("hr", ScopeType.COMPANY, Optional.empty()), "maya", SampleCompany.TODAY);
         assertEquals(5, waiting.pending().size());
@@ -229,6 +229,39 @@ class CompanyStoreTest {
         store.removePerson(first, "sally");
         assertEquals(waiting.removePerson("sally"), load(first));
         assertEquals(4, load(first).pending().size());
+        assertEquals(sample, load(second));
+    }
+
+    /** Step 25. What the database keeps must match what Java works out, or a reload would change someone's access. */
+    @Test
+    void exceptionsAreSavedExactly() {
+        var changed = CompanyTest.except(CompanyTest.except(sample, "sally", "hermes-budget"), "hana", "api")
+                .requestReading("sally", "prototype", SampleCompany.TODAY).requestReading("henry", "hermes-plan", SampleCompany.TODAY);
+        for (var id : List.of("sally", "hana")) store.saveExceptions(first, id, changed.employees().get(id).exceptions());
+        store.savePending(first, changed.pending());
+        assertEquals(changed, load(first));
+        var id = UUID.randomUUID();
+        try {
+            store.create(id, changed);
+            assertEquals(changed, load(id));
+        } finally {
+            store.delete(id);
+        }
+
+        var budget = rule("budget");
+        for (var edited : List.of(new Rule("budget", "Renamed", budget.kind(), false, budget.applies(), budget.condition()),
+                new Rule("budget", "Renamed", budget.kind(), true, budget.condition(), budget.condition()))) {
+            changed = changed.savePolicy(edited);
+            store.savePolicy(first, edited);
+            assertEquals(changed, load(first));
+        }
+        assertEquals(Map.of("hermes-budget", Set.of()), load(first).employees().get("sally").exceptions());
+        store.removeDocument(first, "hermes-budget");
+        store.removeDocument(first, "prototype");
+        store.removePerson(first, "hana");
+        assertEquals(changed.removeDocument("hermes-budget").removeDocument("prototype").removePerson("hana"), load(first));
+        databaseRejects("INSERT INTO pending_requests VALUES (:s, 'henry', NULL, NULL, NULL, 'henry', 'hermes-plan')");
+        databaseRejects("INSERT INTO pending_requests VALUES (:s, 'henry', NULL, 'sales', NULL, 'henry', 'forecast')");
         assertEquals(sample, load(second));
     }
 
