@@ -32,17 +32,10 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
   return (
     <main className="employees">
       <div className="intro">
-        <p>
-          <strong>Click on an employee to see what they can view and change.</strong> Everyone has different limits, which
-          come from their departments, projects and roles.
-        </p>
-        <p>
-          To change the company itself, use <strong>Edit company</strong> at the top. It ignores every employee’s limits, so
-          you can move people, hand out roles or rewrite the rules, then come back and see what changed for each person.
-        </p>
+        <p>Click on an employee to see what they can view and change.</p>
       </div>
       <section aria-labelledby="company">
-        <h2 id="company">The company</h2>
+        <h2 id="company">Buziat Industries</h2>
         <div className="chart">
           {byName(chart.departments)
             .filter(([, d]) => d.parent === null)
@@ -57,7 +50,7 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
           {elsewhere.length > 0 && (
             <div className="box" role="group" aria-label="No department or project">
               <h3>No department or project</h3>
-              <People people={elsewhere} roles={(p) => p.roles} onChoose={onChoose} />
+              <People people={elsewhere} roles={(p) => p.roles} otherwise="No role" onChoose={onChoose} />
             </div>
           )}
         </div>
@@ -116,14 +109,17 @@ function ProjectBox({ id, chart, onChoose }: BoxProps) {
   );
 }
 
-function People({ people, roles, onChoose }: { people: ChartPerson[]; roles: (p: ChartPerson) => ChartPerson['roles']; onChoose: Choose }) {
+type PeopleProps = { people: ChartPerson[]; roles: (p: ChartPerson) => ChartPerson['roles']; otherwise?: string; onChoose: Choose };
+
+/** Someone who works here without a role here is still a member, which a blank would not say. */
+function People({ people, roles, otherwise = 'Member', onChoose }: PeopleProps) {
   if (people.length === 0) return null;
   return (
     <ul className="people">
       {people.map((p) => (
         <li key={p.id}>
           <button onClick={() => onChoose(p.id)}>
-            <span className="name">{p.name}</span> <span className="detail">{roles(p).map((r) => r.name).join(', ')}</span>
+            <span className="name">{p.name}</span> <span className="detail">{roles(p).map((r) => r.name).join(', ') || otherwise}</span>
           </button>
         </li>
       ))}

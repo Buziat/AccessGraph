@@ -153,7 +153,7 @@ class PolicySentenceTest {
             assertTrue(!(text + rule.name()).matches("(?s).*(null|does not exist|user\\.|resource\\.|request\\.).*"), text::toString);
             return permitted;
         }).toList();
-        assertEquals((3 + 18 + 6 + 3 + 7) * (1 + 5 + 3 + 10) * 7 * 2 - 19 * 7, results.size());
+        assertEquals((3 + 24 + 6 + 3 + 7) * (1 + 5 + 3 + 10) * 7 * 2 - 19 * 7, results.size());
         assertTrue(results.stream().distinct().count() > 50);
     }
 

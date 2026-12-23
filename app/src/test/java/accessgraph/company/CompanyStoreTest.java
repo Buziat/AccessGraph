@@ -214,8 +214,9 @@ class CompanyStoreTest {
         assertEquals(expected, load(first));
         databaseRejects("DELETE FROM users WHERE simulation_id = :s AND user_id = 'zed'");
         // Hana waits for two places, and Sally asked for one of them. Removing Sally removes her request.
-        var waiting = expected.proposePerson("hana", new Employee("Hana", Set.of("hardware", "sales"), Set.of(), List.of(), Map.of()), "omar", SampleCompany.TODAY)
-                .proposePerson("hana", new Employee("Hana", Set.of("hardware"), Set.of("banana"), List.of(), Map.of()), "omar", SampleCompany.TODAY)
+        var titles = sample.employees().get("hana").roles();
+        var waiting = expected.proposePerson("hana", new Employee("Hana", Set.of("hardware", "sales"), Set.of(), titles, Map.of()), "omar", SampleCompany.TODAY)
+                .proposePerson("hana", new Employee("Hana", Set.of("hardware"), Set.of("banana"), titles, Map.of()), "omar", SampleCompany.TODAY)
                 .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of(), Set.of("lead", "hr"), Set.of(), Map.of()), "sally", SampleCompany.TODAY)
                 .proposeRole("hana", new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("kiwi")), "maya", SampleCompany.TODAY)
                 .proposeRole("hana", new RoleAssignment("hr", ScopeType.COMPANY, Optional.empty()), "maya", SampleCompany.TODAY);

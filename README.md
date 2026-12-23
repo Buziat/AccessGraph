@@ -70,7 +70,7 @@ The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cove
 
 The [map tests](app/src/test/java/accessgraph/company/AccessMapTest.java) compare every line in 60 random companies with the engine’s own explanation, and check that taking away the connections on the lines takes away the access.
 
-The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects. The [sentence tests](app/src/test/java/accessgraph/company/PolicySentenceTest.java) fill in the blanks in all 9,709 ways for the sample company with a few additions. For each one, they compare the engine with a separate check that works from the company records, for every person, document and action.
+The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects. The [sentence tests](app/src/test/java/accessgraph/company/PolicySentenceTest.java) fill in the blanks in all 11,305 ways for the sample company with a few additions. For each one, they compare the engine with a separate check that works from the company records, for every person, document and action.
 
 The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They cover lockout, privilege escalation, approvals, the history, hidden documents, partial and outdated previews and simultaneous changes.
 

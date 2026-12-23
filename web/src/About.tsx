@@ -41,7 +41,7 @@ export function About() {
             <strong>Reset company</strong> puts the original company back.
           </li>
         </ul>
-        <p>The company and its people are made up. You have your own copy, so nobody else sees your changes.</p>
+        <p>Buziat Industries and its people are made up. You have your own copy, so nobody else sees your changes.</p>
       </section>
     </main>
   );

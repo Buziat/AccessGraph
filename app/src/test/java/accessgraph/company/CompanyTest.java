@@ -21,6 +21,7 @@ import static accessgraph.Expression.Operator.EQUAL;
 import static accessgraph.company.SampleCompany.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompanyTest {
     private final Company company = SampleCompany.create();
@@ -36,6 +37,34 @@ class CompanyTest {
         employees.put(id, employee);
         return new Company(base.departments(), base.projects(), base.roles(), base.attributes(), employees,
                 base.resources(), base.rules());
+    }
+
+    /** Everyone has a title where they work, and a title alone gives nobody anything. */
+    @Test
+    void titlesChangeNobodysAccess() {
+        var titles = Set.of("software-engineer", "hardware-engineer", "sales-representative", "contributor");
+        var untitled = company;
+        for (var entry : company.employees().entrySet()) {
+            var person = entry.getValue();
+            assertTrue(!person.roles().isEmpty(), person.name());
+            for (var project : person.projects())
+                assertTrue(person.roles().stream().anyMatch(r -> r.scope().equals(Optional.of(project))), person.name() + " " + project);
+            untitled = with(untitled, entry.getKey(), new Employee(person.name(), person.departments(), person.projects(),
+                    person.roles().stream().filter(r -> !titles.contains(r.role())).toList(), person.custom()));
+        }
+        assertEquals(List.of(), untitled.employees().get("henry").roles());
+        for (var person : company.employees().keySet()) {
+            for (var action : Company.ADMINISTRATIVE_ACTIONS)
+                assertEquals(untitled.mayAdminister(person, action, SampleCompany.TODAY), company.mayAdminister(person, action, SampleCompany.TODAY));
+            for (var document : company.resources().entrySet()) for (var action : Company.DOCUMENT_ACTIONS) {
+                var projects = new HashSet<Optional<String>>(Set.of(Optional.empty()));
+                document.getValue().projects().forEach(p -> projects.add(Optional.of(p)));
+                for (var project : projects) {
+                    var request = new Request(person, action, Optional.of(document.getKey()), project, SampleCompany.TODAY);
+                    check(untitled.decide(request, Mode.STANDARD).decision(), company, request);
+                }
+            }
+        }
     }
 
     /** Step 11. A department role covers every department below it. */

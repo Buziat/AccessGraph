@@ -281,7 +281,7 @@ class ApiTest {
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
         assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
-        assertEquals("[\"contributor\",\"hr\",\"lead\",\"manager\",\"software-engineer\"]",
+        assertEquals("[\"contributor\",\"hardware-engineer\",\"hr\",\"lead\",\"manager\",\"sales-representative\",\"software-engineer\"]",
                 send("GET", simulation + "/administration", "sally", null).body().get("assignableRoles").toString());
     }
 
@@ -365,7 +365,7 @@ class ApiTest {
         expectChange(400, "maya", role("assign_role", "hana", "contributor", "company", null));
         assertEquals(List.of("Hana as Contributor across the company []", "Hana as Contributor of Banana [\"Sally\"]", "Hana as Lead of Kiwi [\"Omar\"]",
                 "Hana as Manager of Backend [\"Sally\"]", "Maya as Manager of Engineering []"), requests("maya"));
-        assertEquals("[]", send("GET", simulation + "/profile", "hana", null).body().get("roles").toString());
+        assertEquals("[{\"role\":\"Hardware Engineer\",\"scope\":null}]", send("GET", simulation + "/profile", "hana", null).body().get("roles").toString());
         // Omar manages Backend. He is asked about Kiwi, may step in for Banana, and has no say about his own position.
         assertEquals(List.of("Hana as Lead of Kiwi [\"Omar\"]*", "Hana as Contributor of Banana [\"Sally\"]~"), requests("omar"));
         assertEquals(List.of("Hana as Contributor of Banana [\"Sally\"]*", "Hana as Manager of Backend [\"Sally\"]*", "Hana as Lead of Kiwi [\"Omar\"]~"), requests("sally"));
@@ -1044,7 +1044,8 @@ class ApiTest {
         assertEquals("software", chart.get("departments").get("backend").get("parent").stringValue());
         assertEquals("backend", chart.get("projects").get("kiwi").get("department").stringValue());
         assertEquals("{\"id\":\"omar\",\"name\":\"Omar\",\"departments\":[\"backend\"],\"projects\":[\"kiwi\"],"
-                + "\"roles\":[{\"name\":\"Manager\",\"type\":\"DEPARTMENT\",\"scope\":\"backend\"}]}", chart.get("people").get(4).toString());
+                + "\"roles\":[{\"name\":\"Manager\",\"type\":\"DEPARTMENT\",\"scope\":\"backend\"},"
+                + "{\"name\":\"Contributor\",\"type\":\"PROJECT\",\"scope\":\"kiwi\"}]}", chart.get("people").get(4).toString());
         assertEquals("8 17", chart.get("documents") + " " + chart.get("policies"));
         for (var hidden : List.of("Forecast", "Budget", "raining")) assertTrue(!chart.toString().contains(hidden), hidden);
     }
@@ -1080,7 +1081,7 @@ class ApiTest {
         assertEquals(Company.ADMINISTRATIVE_ACTIONS.size(), send("GET", simulation + "/permissions", "visitor", null).body().size());
         var administration = send("GET", simulation + "/administration", "visitor", null).body();
         assertEquals(8, administration.get("documents").size());
-        assertEquals(6, administration.get("assignableRoles").size());
+        assertEquals(8, administration.get("assignableRoles").size());
         for (var part : List.of("attributes", "policies", "documentNames")) assertTrue(!administration.get(part).isNull(), part);
         for (var path : List.of("/access", "/history", "/map/sally")) expect(200, "GET", path, "visitor", null);
 
@@ -1195,8 +1196,8 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        // Eight other rights, each of the six roles, and new members of nine departments and projects.
-        assertEquals(23, promoted.get(0).get("gained").size());
+        // Eight other rights, each of the eight roles, and new members of nine departments and projects.
+        assertEquals(25, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");
