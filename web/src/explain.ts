@@ -2,6 +2,8 @@ import type { Check, Result, Step } from './api';
 
 /** Turns the server's trace into plain language. It never changes or second-guesses the decision. */
 export type Explanation = {
+  /** No rule was asked. Being an administrator is the whole reason. */
+  administrator: boolean;
   reason: string;
   /** Rules everyone must meet. One that is not met blocks access. */
   required: Step[];
@@ -17,8 +19,10 @@ export function interpret(name: string, { decision, trace }: Result): Explanatio
   const required = applicable.filter((c) => c.kind === 'REQUIREMENT');
   const grants = applicable.filter((c) => c.kind === 'GRANT');
   const matching = grants.filter((c) => c.outcome === 'PASSED');
+  const administrator = trace.length > 0 && trace.every((c) => c.name === 'Is admin');
   return {
-    reason: decision === 'PERMIT' ? permitted(matching, required) : denied(name, matching, required),
+    administrator,
+    reason: administrator ? `${name} is an admin. Admins ignore all rules.` : decision === 'PERMIT' ? permitted(matching, required) : denied(name, matching, required),
     required,
     grants,
   };
@@ -26,9 +30,6 @@ export function interpret(name: string, { decision, trace }: Result): Explanatio
 
 function permitted(matching: Check[], required: Check[]): string {
   const waived = required.filter((c) => c.outcome === 'WAIVED');
-  // A required rule stops everyone except administrators, so nothing else can explain this.
-  const ignored = required.filter((c) => c.outcome === 'FAILED' || isUnknown(c));
-  if (ignored.length > 0) return `Administrators can do everything. ${quoted(ignored)} ${ignored.length === 1 ? 'is' : 'are'} not met and would stop anyone else.`;
   if (waived.length > 0) return `Access comes from ${quoted(matching)}. The approved exception goes past ${quoted(waived)}.`;
   const rules = required.length > 0 ? 'Every required rule is met, and access' : 'Access';
   return `${rules} comes from ${quoted(matching)}.`;

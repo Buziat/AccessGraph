@@ -24,7 +24,7 @@ export function Decision({ simulation, viewAs, employee, name, document, access 
 
   if (error) return <p className="error">{error}</p>;
   if (!result) return null;
-  const { reason, required, grants } = interpret(name, result);
+  const { administrator, reason, required, grants } = interpret(name, result);
   const permitted = result.decision === 'PERMIT';
   return (
     <article className={permitted ? 'permit' : 'deny'}>
@@ -33,13 +33,17 @@ export function Decision({ simulation, viewAs, employee, name, document, access 
       </h3>
       <Hint label={`Why was this ${permitted ? 'approved' : 'denied'}?`}>
         <p>{reason}</p>
-        <p>
-          <strong>Required rules</strong> hold for everyone except administrators. If one is not met, or cannot be checked, access is
-          denied, unless an approved exception goes past it.
-        </p>
-        <p>
-          <strong>Ways to get access</strong> need only one match. With no match, access is denied.
-        </p>
+        {!administrator && (
+          <>
+            <p>
+              <strong>Required rules</strong> hold for everyone except admins. If one is not met, or cannot be checked, access is
+              denied, unless an approved exception goes past it.
+            </p>
+            <p>
+              <strong>Ways to get access</strong> need only one match. With no match, access is denied.
+            </p>
+          </>
+        )}
       </Hint>
       <Checks title="Required rules" checks={required} />
       <Checks title="Ways to get access" checks={grants} />

@@ -122,7 +122,7 @@ class AccessMapTest {
     @Test
     void theMapAgreesWithTheEngine() {
         var random = new Random(27);
-        int lines = 0, refused = 0;
+        int lines = 0, refused = 0, stopped = 0, kept = 0;
         for (int round = 0; round < 60; round++) {
             var company = shuffled(random);
             for (var employee : company.employees().keySet()) {
@@ -150,11 +150,19 @@ class AccessMapTest {
                     var without = company.savePerson(employee, new Employee(person.name(), keep(person.departments(), "department:", lost),
                             keep(person.projects(), "project:", lost), person.roles().stream().filter(r -> !lost.contains("role:" + r.role() + ":"
                             + r.type().name().toLowerCase() + r.scope().map(id -> ":" + id).orElse(""))).toList(), person.custom()));
+                    if (company.isAdministrator(employee)) {
+                        // Only that one role leads anywhere. Without it, the policies decide again, and may still allow this.
+                        assertEquals(Set.of("role:administrator:company"), lost);
+                        assertTrue(!without.isAdministrator(employee));
+                        if (without.allowed(employee, action, document.id(), TODAY).isEmpty()) stopped++; else kept++;
+                        continue;
+                    }
                     assertTrue(without.allowed(employee, action, document.id(), TODAY).isEmpty(), () -> employee + " " + action + " " + document.id());
                 }
             }
         }
         assertTrue(lines > 5000 && refused > 200, lines + " " + refused);
+        assertTrue(stopped > 100 && kept > 100, stopped + " " + kept);
     }
 
     private static List<Optional<String>> projects(Resource document) {

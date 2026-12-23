@@ -39,7 +39,7 @@ Keep the persona switcher separate from simulated permissions so a visitor can a
 
 Editing policies, assigning roles, editing the organization and inspecting other people's access are actions. Policies can grant them like any other action. Company settings count as internal, so a requirement such as training also applies to someone who holds a limited right.
 
-**Protected administrator rule (Step 14).** An employee with the administrator role for the whole company can always perform these actions, and since Step 32 any other. No policy or requirement can block that, so no change can lock everyone out. The explanation lists the protected rule first and still reports every requirement that failed.
+**Protected administrator rule (Step 14).** An employee with the administrator role for the whole company can always perform these actions, and since Step 32 any other. No policy or requirement can block that, so no change can lock everyone out. No policy is asked about them, so the explanation says only “Is admin” under both the required rules and the ways to get access, and the map shows only that role leading to documents.
 
 - **At least one administrator.** Removing the last one is refused. The check and the removal happen under one lock, so two administrators cannot both leave at the same moment.
 - **No route to administrator.** A policy can let someone assign roles or manage people. Only an administrator can add or remove an administrator.

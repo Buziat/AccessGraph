@@ -76,6 +76,10 @@ public record AccessMap(String employee, String name, List<Connection> connectio
     private static List<Route> routes(Company company, String employee, String document, List<Link> links, Map<String, String> unknown, LocalDate date) {
         var person = company.employees().get(employee);
         var resource = company.resources().get(document);
+        // No policy is asked about an administrator, so the role alone leads everywhere.
+        for (var link : links) if (link.ask() instanceof RoleAssignment role && role.role().equals(Company.ADMINISTRATOR) && role.type() == ScopeType.COMPANY)
+            return Stream.concat(Stream.of(Company.DISCOVER), Company.DOCUMENT_USES.stream())
+                    .map(action -> new Route(action, Company.ADMINISTRATOR_RULE, link.shown().id(), List.of(), null, true, List.of())).toList();
         // The same policy can hold for several of the document's projects. One line is enough, and it shows access if any of them gives it.
         var routes = new LinkedHashMap<List<String>, Route>();
         for (var action : Stream.concat(Stream.of(Company.DISCOVER), Company.DOCUMENT_USES.stream()).toList())
@@ -84,8 +88,7 @@ public record AccessMap(String employee, String name, List<Connection> connectio
                 var result = company.decide(request, Mode.EXPLAIN);
                 boolean allowed = result.decision() == Decision.PERMIT;
                 var rules = Company.explained(result, unknown).trace().stream().filter(c -> c.kind() == Kind.REQUIREMENT
-                        // An administrator can fail a rule and still have access, so that rule refuses nothing here.
-                        && (!allowed && AuthorizationEngine.blocks(c.outcome()) || c.outcome() == Outcome.WAIVED)).toList();
+                        && (AuthorizationEngine.blocks(c.outcome()) || c.outcome() == Outcome.WAIVED)).toList();
                 // Every policy is asked about the same few versions of the person.
                 var facts = new HashMap<List<Link>, Facts>();
                 for (var rule : company.rules()) if (rule.enabled() && rule.kind() == Kind.GRANT) {
@@ -100,8 +103,6 @@ public record AccessMap(String employee, String name, List<Connection> connectio
                         routes.merge(List.of(action, rule.id(), String.valueOf(id)), route, (old, next) -> old.allowed() ? old : next);
                     });
                 }
-                if (project.isEmpty()) for (var link : links) if (link.ask() instanceof RoleAssignment role && role.role().equals(Company.ADMINISTRATOR) && role.type() == ScopeType.COMPANY)
-                    routes.put(List.of(action, link.shown().id()), new Route(action, Company.ADMINISTRATOR_RULE, link.shown().id(), List.of(), null, true, List.of()));
                 if (action.equals("read") && project.isEmpty() && person.exceptions().containsKey(document))
                     routes.put(List.of(action, EXCEPTION.id()), new Route(action, "Approved exception", EXCEPTION.id(), List.of(), null, allowed, rules));
             }

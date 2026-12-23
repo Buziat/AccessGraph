@@ -424,9 +424,9 @@ class ApiTest {
         assertEquals("DENY", decision("bob", "henry", "read", "handbook"));
         var explanation = send("POST", simulation + "/decisions", "bob", "{\"employee\":\"bob\",\"action\":\"edit_policies\"}").body();
         assertEquals("PERMIT", explanation.get("decision").stringValue());
-        // The explanation is honest. The requirement did fail, and the protected rule overrode it.
-        assertTrue(explanation.toString().contains("\"name\":\"Administrators can do everything\",\"kind\":\"GRANT\",\"outcome\":\"PASSED\""));
-        assertTrue(explanation.toString().contains("\"name\":\"Everyone needs training\",\"kind\":\"REQUIREMENT\",\"outcome\":\"UNKNOWN_CONDITION\""));
+        // No rule is asked. Being an administrator is the whole reason, in both categories.
+        assertEquals(List.of("REQUIREMENT Is admin PASSED", "GRANT Is admin PASSED"), explanation.get("trace").valueStream()
+                .map(c -> c.get("kind").stringValue() + " " + c.get("name").stringValue() + " " + c.get("outcome").stringValue()).toList());
         // It ends with the role.
         expectChange(204, "bob", role("assign_role", "sally", "administrator", "company", null));
         assertTrue(documents("sally").contains("forecast[read, approve]"));

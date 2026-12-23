@@ -68,7 +68,7 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     public static final String VISITOR = "visitor";
     /** The roles that put someone in charge of a department or project. */
     /** Shown wherever this is the reason. It is not a policy, so nobody can switch it off. */
-    static final String ADMINISTRATOR_RULE = "Administrators can do everything";
+    static final String ADMINISTRATOR_RULE = "Is admin";
     private static final String MANAGER = "manager", LEAD = "lead";
 
     public enum ScopeType { COMPANY, DEPARTMENT, PROJECT }
@@ -273,8 +273,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     }
 
     /**
-     * Applies the policies, with one protected exception. An administrator can do everything, whatever the policies
-     * say. No change can lock everyone out, and no required rule keeps a document from an administrator.
+     * Applies the policies, except to an administrator, who can do everything. No policy is even asked about them, so no
+     * change can lock everyone out, and no required rule keeps a document from them.
      *
      * <p>An approved exception opens one document for one person. It lets them past the required rules it names.
      */
@@ -285,19 +285,16 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
             return new Result(mayDo ? Decision.PERMIT : Decision.DENY, List.of(new Check("The visitor can change everything", Kind.GRANT, mayDo ? Outcome.PASSED : Outcome.FAILED)));
         }
         var facts = facts(request);
-        boolean isProtected = isAdministrator(request.employee());
-        var trace = new ArrayList<Check>();
-        if (isProtected) trace.add(new Check(ADMINISTRATOR_RULE, Kind.GRANT, Outcome.PASSED));
-        if (isProtected && mode == Mode.STANDARD) return new Result(Decision.PERMIT, trace);
+        // Being one meets every requirement and is a way to get access.
+        if (isAdministrator(request.employee())) return new Result(Decision.PERMIT, Stream.of(Kind.REQUIREMENT, Kind.GRANT)
+                .map(kind -> new Check(ADMINISTRATOR_RULE, kind, Outcome.PASSED)).toList());
 
         var exception = request.action().equals("read") ? employees.get(request.employee()).exceptions().get(request.resource().orElseThrow()) : null;
         var policies = new ArrayList<Policy<Facts>>();
         for (var r : rules) if (r.enabled()) policies.add(new Policy<>(r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate,
                 exception != null && exception.contains(r.id()) && r.kind() == Kind.REQUIREMENT));
         if (exception != null) policies.add(new Policy<>("Approved exception", Kind.GRANT, f -> Truth.TRUE, f -> Truth.TRUE));
-        var result = AuthorizationEngine.evaluate(facts, policies, mode);
-        trace.addAll(result.trace());
-        return new Result(isProtected ? Decision.PERMIT : result.decision(), trace);
+        return AuthorizationEngine.evaluate(facts, policies, mode);
     }
 
     public Facts facts(Request request) { return facts(request, find(employees, request.employee())); }

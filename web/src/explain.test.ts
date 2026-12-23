@@ -49,9 +49,10 @@ test('an exception never makes a rule look met', () => {
   expect(describe(waived).text).toBe('Not met, exception');
 });
 
-test('an administrator gets past a rule that stops anyone else', () => {
-  const { reason } = interpret('Bob', { decision: 'PERMIT', trace: [requirement('Training', 'UNKNOWN_CONDITION'), grant('Administrators can do everything', 'PASSED')] });
-  expect(reason).toBe('Administrators can do everything. “Training” is not met and would stop anyone else.');
+test('being an admin is the whole reason', () => {
+  const { reason, required, grants } = interpret('Bob', { decision: 'PERMIT', trace: [requirement('Is admin', 'PASSED'), grant('Is admin', 'PASSED')] });
+  expect(reason).toBe('Bob is an admin. Admins ignore all rules.');
+  expect([required.length, grants.length]).toEqual([1, 1]);
 });
 
 test('a grant that does not match is neutral, not an error', () => {
