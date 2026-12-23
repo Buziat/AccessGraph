@@ -6,18 +6,16 @@ import { approval, rights } from './effects';
 
 type Props = { simulation: string; viewAs: string; loaded: number; onChanged: () => void };
 
-/** Shows what everyone holds and how it came about. Undoing something is a normal change with its own preview. */
-export function Review({ simulation, viewAs, loaded, onChanged }: Props) {
-  const [data, setData] = useState<{ report: Report; history: HistoryEvent[] }>();
+/** Loads something again after every change. The old answer stays until the new one is there. */
+function useLatest<T>(load: () => Promise<T>, simulation: string, viewAs: string, loaded: number) {
+  const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
-  const [proposal, setProposal] = useState<Proposal>();
-
   useEffect(() => {
     let current = true;
-    Promise.all([api.getReport(simulation, viewAs), api.getHistory(simulation, viewAs)]).then(
-      ([report, history]) => {
+    load().then(
+      (d) => {
         if (!current) return;
-        setData({ report, history });
+        setData(d);
         setError(undefined);
       },
       (e: Error) => current && setError(e.message),
@@ -25,7 +23,22 @@ export function Review({ simulation, viewAs, loaded, onChanged }: Props) {
     return () => {
       current = false;
     };
+    // What to load depends only on these.
   }, [simulation, viewAs, loaded]);
+  return { data, error, setError };
+}
+
+/** Shows what everyone holds. */
+export function CurrentAccess({ simulation, viewAs, loaded }: Omit<Props, 'onChanged'>) {
+  const { data, error } = useLatest(() => api.getReport(simulation, viewAs), simulation, viewAs, loaded);
+  if (error) return <p className="error">{error}</p>;
+  return <div className="review">{data && <Everyone report={data} />}</div>;
+}
+
+/** Shows how it came about. Undoing something is a normal change with its own preview. */
+export function History({ simulation, viewAs, loaded, onChanged }: Props) {
+  const { data, error, setError } = useLatest(() => api.getHistory(simulation, viewAs), simulation, viewAs, loaded);
+  const [proposal, setProposal] = useState<Proposal>();
 
   if (error) return <p className="error">{error}</p>;
   if (!data) return null;
@@ -51,8 +64,7 @@ export function Review({ simulation, viewAs, loaded, onChanged }: Props) {
 
   return (
     <div className="review">
-      <Everyone report={data.report} />
-      <History events={data.history} onUndo={undo} />
+      <Events events={data} onUndo={undo} />
       {proposal && (
         <Confirm
           simulation={simulation}
@@ -75,7 +87,9 @@ function access(actions: string[]): string {
 function Everyone({ report }: { report: Report }) {
   return (
     <section aria-labelledby="everyone">
-      <h2 id="everyone">Everyone’s access today</h2>
+      <h2 id="everyone" className="unseen">
+        Current access
+      </h2>
       <div className="scroll">
         <table>
           <thead>
@@ -138,7 +152,7 @@ function Everyone({ report }: { report: Report }) {
   );
 }
 
-function History({ events, onUndo }: { events: HistoryEvent[]; onUndo: (event: HistoryEvent) => void }) {
+function Events({ events, onUndo }: { events: HistoryEvent[]; onUndo: (event: HistoryEvent) => void }) {
   const [by, setBy] = useState('');
   // Asking for something counts too. Otherwise a role someone asked for would show only under whoever approved it.
   const names = [...new Set(events.flatMap((e) => [e.actor, ...(e.askedBy ? [e.askedBy] : [])]))].sort();
@@ -146,7 +160,9 @@ function History({ events, onUndo }: { events: HistoryEvent[]; onUndo: (event: H
   const shown = events.filter((e) => !person || e.actor === person || e.askedBy === person);
   return (
     <section aria-labelledby="history">
-      <h2 id="history">History</h2>
+      <h2 id="history" className="unseen">
+        History
+      </h2>
       <div className="filters">
         <label>
           Done or asked for by

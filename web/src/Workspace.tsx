@@ -6,11 +6,11 @@ import type { Company, Doc, Person, Profile } from './api';
 import { Avatar } from './Avatar';
 import { Documents } from './Documents';
 import { Reset } from './Reset';
-import { Review } from './Review';
+import { CurrentAccess, History } from './Review';
 
 /** Without an employee, this is for the visitor, who may change everything and has no documents of their own. */
 type Props = { simulation: string; employee?: string; loaded: number; onChanged: () => void; onGone?: () => void };
-type Page = 'view documents' | 'map' | 'review' | Section;
+type Page = 'view documents' | 'map' | 'access' | 'history' | Section;
 type Item = { page: Page; text: string; count?: number };
 
 /** Loaded together, so that the page never mixes two moments. The company is null for someone who can change nothing. */
@@ -57,10 +57,13 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
   const { people, profile, permissions, documents, company } = view;
 
   const inspects = permissions.includes('inspect_access');
-  const everyone: Item = { page: 'review', text: 'Access and history' };
+  const everyone: Item[] = [
+    { page: 'access', text: 'Current access' },
+    { page: 'history', text: 'History' },
+  ];
   const canView: Item[] = [
     ...(employee ? ([{ page: 'view documents', text: 'Documents' }, { page: 'map', text: 'Access map' }] satisfies Item[]) : []),
-    ...(inspects ? [everyone] : []),
+    ...(inspects ? everyone : []),
   ];
   // Requests are for the employees to answer. The visitor can still end what came of one.
   const sections = employee
@@ -112,8 +115,9 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
           <Documents {...props} name={profile.name} documents={documents} />
         )}
         {shown === 'map' && <AccessMap {...props} people={inspects ? people : []} />}
-        {shown === 'review' && <Review {...props} />}
-        {company && shown !== 'view documents' && shown !== 'map' && shown !== 'review' && (
+        {shown === 'access' && <CurrentAccess {...props} />}
+        {shown === 'history' && <History {...props} />}
+        {company && shown !== 'view documents' && shown !== 'map' && shown !== 'access' && shown !== 'history' && (
           <Admin {...props} company={company} permissions={permissions} section={shown} />
         )}
       </div>
