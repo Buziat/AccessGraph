@@ -95,7 +95,7 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
   const frame = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const all = useMemo(() => edges(map), [map]);
-  const { width, height, person, connections, documents, paths } = useMemo(() => layout(map, all), [map, all]);
+  const { width, top, bottom, person, connections, documents, paths } = useMemo(() => layout(map, all), [map, all]);
 
   // On a narrow screen the map is wider than the page, so begin with the person in view.
   useEffect(() => {
@@ -139,7 +139,7 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
   return (
     <div className="drawing" ref={frame} onKeyDown={(e) => e.key === 'Escape' && setTip(undefined)}>
       <div className="scroll" ref={scroll} onScroll={() => setTip(undefined)}>
-        <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label={`Map of the access of ${map.name}`}>
+        <svg viewBox={`0 ${top} ${width} ${bottom - top}`} role="group" aria-label={`Map of the access of ${map.name}`}>
           {map.connections.filter((c) => showsConnection(c.id)).map((c) => {
             const to = connections[c.id]!;
             return line(c.id, `M${person.x} ${person.y}L${to.x} ${to.y}`, strongest(c.id, all), what(map, c, all));
@@ -185,6 +185,27 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
   );
 }
 
+const FONT = '600 13.5px Inter, system-ui, sans-serif';
+const pen = window.document.createElement('canvas').getContext('2d')!;
+const fitted = new Map<string, string>();
+
+/** Shortens a name to the width of a box. Counting letters is not enough, because a Chinese one is twice as wide as an i. */
+function fit(name: string): string {
+  const known = fitted.get(name);
+  if (known !== undefined) return known;
+  pen.font = FONT;
+  const fits = (text: string) => pen.measureText(text).width <= BOX.width - 14;
+  let text = name;
+  if (!fits(name)) {
+    const letters = [...new Intl.Segmenter().segment(name)].map((s) => s.segment);
+    while (letters.length > 0 && !fits(`${letters.join('').trimEnd()}…`)) letters.pop();
+    text = `${letters.join('').trimEnd()}…`;
+  }
+  // Until the font has loaded, this measures another one.
+  if (window.document.fonts.check(FONT)) fitted.set(name, text);
+  return text;
+}
+
 type BoxProps = { className: string; at: { x: number; y: number }; name: string; detail: string; pressed?: boolean; onPick: () => void };
 
 function Box({ className, at, name, detail, pressed, onPick }: BoxProps) {
@@ -204,7 +225,7 @@ function Box({ className, at, name, detail, pressed, onPick }: BoxProps) {
     <g {...button} className={className} transform={`translate(${at.x} ${at.y})`}>
       <title>{name}</title>
       <rect x={-BOX.width / 2} y={-BOX.height / 2} width={BOX.width} height={BOX.height} rx="8" />
-      <text y="-3">{name.length > 22 ? `${name.slice(0, 21).trimEnd()}…` : name}</text>
+      <text y="-3">{fit(name)}</text>
       <text className="small" y="14">
         {detail}
       </text>

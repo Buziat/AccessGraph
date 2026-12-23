@@ -72,7 +72,7 @@ The [map tests](app/src/test/java/accessgraph/company/AccessMapTest.java) compar
 
 The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects. The [sentence tests](app/src/test/java/accessgraph/company/PolicySentenceTest.java) fill in the blanks in all 11,305 ways for the sample company with a few additions. For each one, they compare the engine with a separate check that works from the company records, for every person, document and action.
 
-The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They cover lockout, privilege escalation, approvals, the history, hidden documents, partial and outdated previews and simultaneous changes.
+The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They also open every page of [four other companies](app/src/test/java/accessgraph/company/OtherCompanies.java): one person alone, a clinic with its own facts and rules, names that are hard to display, and the most that the site allows. Run that class to look at them in a browser. They cover lockout, privilege escalation, approvals, the history, hidden documents, partial and outdated previews and simultaneous changes.
 
 The page tests check how a [decision](web/src/explain.test.ts), the [effects of a change](web/src/effects.test.ts) and the [lines of a map](web/src/map.test.ts) are put into words. They also draw 150 random maps and check that no boxes overlap.
 

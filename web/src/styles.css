@@ -25,7 +25,8 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+/* A name can be one long word, and nothing may be wider than its place. */
+body { margin: 0; overflow-wrap: anywhere; }
 h1, h2, h3, h4, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h1, h2, h3, h4 { letter-spacing: -0.01em; }
@@ -105,6 +106,7 @@ main.message > * + * { margin-top: 0.75rem; }
   background: light-dark(hsl(var(--hue) 75% 90%), hsl(var(--hue) 45% 24%));
 }
 .avatar.large { width: 2.75rem; height: 2.75rem; font-size: 1.15rem; }
+.tag, .status, .outcome, .count { flex: none; white-space: nowrap; }
 .tag { padding: 0.1rem 0.5rem; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 1rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0; }
 
 .detail { color: var(--quiet); font-size: 0.875rem; font-weight: normal; }
@@ -155,7 +157,7 @@ main.workspace { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gri
 .editing > .note { grid-column: 1 / -1; text-align: center; }
 .editing > .content { grid-area: 2 / 2; }
 .who { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
-.who h2 { margin: 0; }
+.who h2 { min-width: 0; margin: 0; }
 .menu h3 { margin: 0.75rem 0 0.25rem; font-size: 0.875rem; }
 .menu nav > p { padding: 0 0.75rem; }
 h2 + button { margin-bottom: 0.75rem; }
@@ -168,6 +170,7 @@ h2 + button { margin-bottom: 0.75rem; }
 .panel > section:only-child { max-width: 40rem; }
 .admin h3 { margin-top: 0.75rem; }
 .admin label { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
+.admin form[hidden] { display: none; }
 .admin form { display: grid; gap: 0.65rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .admin form > button { justify-self: end; }
 .admin form .actions { margin-top: 0.25rem; }
@@ -192,9 +195,9 @@ main.about { max-width: 64rem; }
 /* Each inner box is a little lighter than the one around it, so the nesting needs no more lines. */
 .chart { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
 .chart > .box { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 1.1rem; }
-.box { flex: 1 1 13rem; min-width: 0; padding: 0.9rem; background: light-dark(rgb(15 40 80 / 5%), rgb(130 165 215 / 7%)); border-radius: 14px; }
+.box { flex: 1 1 16rem; min-width: 0; padding: 0.9rem; background: light-dark(rgb(15 40 80 / 5%), rgb(130 165 215 / 7%)); border-radius: 14px; }
 .box h3 { display: flex; align-items: center; gap: 0.5rem; }
-.inner .box { flex-basis: 11rem; }
+.inner .box { flex-basis: 12rem; }
 .inner { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem; margin-top: 0.75rem; }
 .people { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
 .people li { flex: 1 1 11rem; min-width: 0; max-width: 20rem; }
@@ -202,12 +205,13 @@ main.about { max-width: 64rem; }
 .people button:hover { border-color: var(--accent); }
 .people .avatar { grid-row: 1 / 3; }
 .people .name { font-weight: 650; }
-.people .detail { overflow-wrap: break-word; font-size: 0.8125rem; }
+.people .detail { font-size: 0.8125rem; }
 
 .review > section + section, .map > section + section { margin-top: 1.25rem; }
 .review h3 { margin: 1rem 0 0.25rem; }
 .scroll { overflow-x: auto; }
-table { border-collapse: collapse; font-size: 0.875rem; }
+/* A table scrolls sideways, so its columns stay readable. */
+table { overflow-wrap: break-word; border-collapse: collapse; font-size: 0.875rem; }
 th { font-weight: 600; }
 tbody tr:hover { background: var(--raised); }
 th, td { padding: 0.65rem 0.75rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
@@ -215,8 +219,8 @@ td { min-width: 5.5rem; }
 td.open { color: var(--good); font-weight: 600; }
 td.closed { color: var(--quiet); }
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
-.filters label { display: flex; align-items: center; gap: 0.5rem; }
-.filters select { width: auto; }
+.filters label { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.filters select { flex: 0 1 auto; width: auto; }
 
 .map .filters { margin-bottom: 0.5rem; }
 .drawing { position: relative; margin: 0.5rem 0; }
@@ -291,6 +295,7 @@ dialog::backdrop { background: rgb(0 0 0 / 60%); backdrop-filter: blur(3px); }
 /* Last, so that nothing above overrides the narrow layout. */
 @media (max-width: 60rem) {
   header { position: static; }
+  .box, .chart > .box { padding: 0.6rem; }
   main.workspace, .columns { grid-template-columns: minmax(0, 1fr); }
   .workspace > .content, .workspace > .profile, .editing > .content { grid-area: auto; }
   .workspace > .profile { order: 1; }

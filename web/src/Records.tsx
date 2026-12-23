@@ -242,6 +242,7 @@ type ChoicesProps = {
 };
 
 export function Choices({ title, options, chosen, onChange, disabled }: ChoicesProps) {
+  if (options.length === 0) return null;
   return (
     <fieldset disabled={disabled}>
       <legend>{title}</legend>

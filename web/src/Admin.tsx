@@ -167,7 +167,9 @@ function Departments({ company, propose }: { company: Company; propose: Propose 
         Departments
       </h2>
       <Tree company={company} parent={null} />
+      {departments.length === 0 && <p>There are no departments.</p>}
       <form
+        hidden={departments.length === 0}
         onSubmit={(e) => {
           e.preventDefault();
           propose(parent ? `Move ${name(department)} under ${name(parent)}` : `Move ${name(department)} to the top level`, {

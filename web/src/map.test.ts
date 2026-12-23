@@ -91,7 +91,7 @@ test('no boxes overlap, and lines to connections stay clear of other boxes', () 
     const boxes = [shown.person, ...Object.values(shown.connections), ...Object.values(shown.documents)];
     expect(boxes).toHaveLength(1 + connections.length + documents.length);
     boxes.forEach((a, i) => {
-      if (Math.min(a.x, shown.width - a.x) < BOX.width / 2 || Math.min(a.y, shown.height - a.y) < BOX.height / 2) problems.push(`${seed}: outside`);
+      if (Math.min(a.x, shown.width - a.x) < BOX.width / 2 || Math.min(a.y - shown.top, shown.bottom - a.y) < BOX.height / 2) problems.push(`${seed}: outside`);
       for (const b of boxes.slice(i + 1))
         if (Math.abs(a.x - b.x) < BOX.width && Math.abs(a.y - b.y) < BOX.height) problems.push(`${seed}: overlap`);
     });

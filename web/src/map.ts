@@ -103,7 +103,9 @@ const STEPS = 3600;
 
 export type Layout = {
   width: number;
-  height: number;
+  /** Where the drawing begins and ends. With documents on one side only, much of the circle is empty. */
+  top: number;
+  bottom: number;
   person: Point;
   connections: Record<string, Point>;
   documents: Record<string, Point>;
@@ -142,23 +144,25 @@ function draw(sectors: Sector[], all: Edge[], height: number): Layout | undefine
 
   const { connections: from, documents: to } = positions(sectors);
   const place = (slot: Record<string, number>, r: number) => Object.fromEntries(Object.entries(slot).map(([id, s]) => [id, at(angle(s), r)]));
+  const lines = all.map((e) => {
+    const end = angle(to[e.document.id]!);
+    if (e.via === null) return { id: e.id, points: [centre, at(end, 1)] };
+    const begin = angle(from[e.via]!);
+    // Around the shorter side, and through the space between the two circles so that it crosses no box.
+    const turn = ((end - begin + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    return { id: e.id, points: Array.from({ length: 25 }, (_, i) => i / 24).map((t) => at(begin + turn * t * t * (3 - 2 * t), INNER + (1 - INNER) * t)) };
+  });
+  const connections = place(from, INNER);
+  const documents = place(to, 1);
+  const used = [centre, ...Object.values(connections), ...Object.values(documents), ...lines.flatMap((l) => l.points)].map((p) => p.y);
   return {
     width: 2 * centre.x,
-    height: 2 * centre.y,
+    top: Math.min(...used) - BOX.height / 2 - 8,
+    bottom: Math.max(...used) + BOX.height / 2 + 8,
     person: centre,
-    connections: place(from, INNER),
-    documents: place(to, 1),
-    paths: Object.fromEntries(
-      all.map((e) => {
-        const end = angle(to[e.document.id]!);
-        if (e.via === null) return [e.id, path([centre, at(end, 1)])];
-        const begin = angle(from[e.via]!);
-        // Around the shorter side, and through the space between the two circles so that it crosses no box.
-        const turn = ((end - begin + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
-        const points = Array.from({ length: 25 }, (_, i) => i / 24).map((t) => at(begin + turn * t * t * (3 - 2 * t), INNER + (1 - INNER) * t));
-        return [e.id, path(points)];
-      }),
-    ),
+    connections,
+    documents,
+    paths: Object.fromEntries(lines.map((l) => [l.id, path(l.points)])),
   };
 }
 

@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -27,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 import accessgraph.company.Company;
 import accessgraph.company.CompanyStore;
 import accessgraph.company.History;
+import accessgraph.company.OtherCompanies;
 import accessgraph.company.SampleCompany;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1283,5 +1285,43 @@ class ApiTest {
         assertEquals("400", decision("bob", "bob", "read", null));
         assertEquals(404, send("GET", "/" + UUID.randomUUID() + "/people", null, null).status());
         assertEquals(400, send("GET", "/not-an-id/people", null, null).status());
+    }
+    /** Nothing may depend on the names, the size or the shape of the sample company. */
+    @Test
+    void everyPageWorksForOtherCompanies() throws Exception {
+        for (var entry : OtherCompanies.all().entrySet()) {
+            var company = entry.getValue();
+            var id = UUID.randomUUID();
+            store.create(id, company);
+            started.add(id);
+            assertEquals(company, store.load(id), entry.getKey());
+            simulation = "/" + id;
+            assertEquals(company.employees().size(), send("GET", simulation + "/chart", null, null).body().get("people").size());
+            for (var path : List.of("/administration", "/access", "/history")) expect(200, "GET", path, "visitor", null);
+            var today = LocalDate.now();
+            for (var person : company.employees().keySet()) {
+                for (var path : List.of("/people", "/permissions", "/profile")) expect(200, "GET", path, person, null);
+                var documents = send("GET", simulation + "/documents", person, null);
+                assertEquals(200, documents.status(), entry.getKey() + " " + person);
+                var map = send("GET", simulation + "/map/" + person, person, null);
+                assertEquals(200, map.status(), entry.getKey() + " " + person);
+                // The list, the map and the engine agree on what is open.
+                var open = company.resources().keySet().stream().filter(d -> company.allowed(person, "read", d, today).isPresent()).sorted().toList();
+                assertEquals(open, open(documents.body()), entry.getKey() + " " + person);
+                assertEquals(open, open(map.body().get("documents")), entry.getKey() + " " + person);
+            }
+            // A preview compares the whole company before and after, so a few of each kind are enough.
+            for (var person : company.employees().keySet().stream().sorted().limit(3).toList())
+                assertEquals(200, preview("visitor", "{\"type\":\"save_person\",\"person\":\"" + person + "\",\"name\":\"New\",\"departments\":[],\"projects\":[],\"attributes\":{}}").status(), entry.getKey() + " " + person);
+            for (var document : company.resources().keySet().stream().sorted().limit(3).toList())
+                assertEquals(200, preview("visitor", "{\"type\":\"remove_document\",\"document\":\"" + document + "\"}").status(), entry.getKey() + " " + document);
+        }
+    }
+
+    private static List<String> open(JsonNode documents) {
+        var open = new ArrayList<String>();
+        for (var document : documents) for (var access : document.get("access"))
+            if (access.get("action").stringValue().equals("read") && access.get("allowed").booleanValue()) open.add(document.get("id").stringValue());
+        return open.stream().sorted().toList();
     }
 }
