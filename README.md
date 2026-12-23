@@ -88,7 +88,7 @@ The authorization engine is a plain Java module. The application gathers the cur
 
 Develop locally at no hosting cost. The React frontend uses TypeScript to display the simulated company and send requests to the Java backend. Java code evaluates policies, enforces simulated actions and manages the data. The browser application and backend can be deployed together as one service.
 
-Run PostgreSQL and performance benchmarks locally. The public demo must cost $0. The plan is Render for the application and Neon for the database. In December 2026 both had a free plan that needs no payment card and pauses at its limits instead of charging. It is not online yet.
+Run PostgreSQL and performance benchmarks locally. The public demo must cost $0. It runs at [accessgraph.onrender.com](https://accessgraph.onrender.com), with the application on Render and the database on Neon. In December 2026 both had a free plan that pauses at its limits, as long as no payment card is added.
 
 - **[render.yaml](render.yaml)** describes the server. Render builds the [Dockerfile](Dockerfile) after every push.
 - **The database address is one secret**, `DATABASE_URL`, entered at Render and never stored here. The connection is always encrypted and the server's certificate is always checked.
