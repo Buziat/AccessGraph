@@ -1365,23 +1365,6 @@ class ApiTest {
         assertEquals("PERMIT", decision("sally", "sally", "read", "hermes-budget"));
     }
 
-    /** One request instead of five must not show anyone more, or anything different. */
-    @Test
-    void aPageOpensWithTheSameAsItsParts() throws Exception {
-        for (var person : List.of("bob", "sally", "maya", "omar", "henry", "hana", "visitor")) {
-            var page = send("GET", simulation + "/workspace", person, null).body();
-            boolean visitor = person.equals("visitor");
-            for (var part : List.of("people", "permissions")) assertEquals(send("GET", simulation + "/" + part, person, null).body(), page.get(part), person + " " + part);
-            if (visitor) assertEquals("null []", page.get("profile") + " " + page.get("documents"));
-            else for (var part : List.of("profile", "documents")) assertEquals(send("GET", simulation + "/" + part, person, null).body(), page.get(part), person + " " + part);
-            if (page.get("permissions").isEmpty()) assertTrue(page.get("company").isNull(), person);
-            else assertEquals(send("GET", simulation + "/administration", person, null).body(), page.get("company"), person);
-        }
-        var nobody = send("GET", simulation + "/workspace", "nobody", null).body();
-        assertEquals("null [] [] null", nobody.get("profile") + " " + nobody.get("permissions") + " " + nobody.get("documents") + " " + nobody.get("company"));
-        assertEquals(404, send("GET", "/" + UUID.randomUUID() + "/workspace", "bob", null).status());
-    }
-
     /** The visitor does not work there, and the company still has to make sense afterwards. */
     @Test
     void theVisitorIsNotAnEmployee() throws Exception {
@@ -1603,7 +1586,7 @@ class ApiTest {
             for (var path : List.of("/administration", "/access", "/history")) expect(200, "GET", path, "visitor", null);
             var today = LocalDate.now();
             for (var person : company.employees().keySet()) {
-                for (var path : List.of("/people", "/permissions", "/profile", "/workspace")) expect(200, "GET", path, person, null);
+                for (var path : List.of("/people", "/permissions", "/profile")) expect(200, "GET", path, person, null);
                 var documents = send("GET", simulation + "/documents", person, null);
                 assertEquals(200, documents.status(), entry.getKey() + " " + person);
                 var map = send("GET", simulation + "/map/" + person, person, null);

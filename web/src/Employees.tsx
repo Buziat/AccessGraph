@@ -1,19 +1,40 @@
+import { useEffect, useState } from 'react';
+import * as api from './api';
 import type { Chart, ChartPerson } from './api';
 import { Avatar } from './Avatar';
-import { ahead, chart as chartOf, useLatest, workspace } from './latest';
 import { byName } from './propose';
 import { Failed, Waiting } from './Status';
 
-/** What the button of this person does. */
-type Pick = (person: string) => ReturnType<typeof ahead> & { onClick: () => void };
-type Props = { simulation: string; loaded: number; onChoose: (person: string) => void };
+type Choose = (person: string) => void;
+type Props = { simulation: string; loaded: number; onChoose: Choose };
 
 /** The first page. Everyone is shown where they work, because their access follows from it. */
 export function Employees({ simulation, loaded, onChoose }: Props) {
-  const { data: chart, error, retry } = useLatest(chartOf(simulation), loaded);
+  const [chart, setChart] = useState<Chart>();
+  const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    api.getChart(simulation).then(
+      (c) => {
+        if (!current) return;
+        setChart(c);
+        setError(undefined);
+      },
+      (e: Error) => current && setError(e.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [simulation, loaded, attempt]);
+
+  const retry = () => {
+    setError(undefined);
+    setAttempt(attempt + 1);
+  };
   if (error) return <Failed message={error} onRetry={retry} />;
   if (!chart) return <Waiting />;
-  const pick: Pick = (id) => ({ ...ahead(workspace(simulation, id)), onClick: () => onChoose(id) });
   const elsewhere = chart.people.filter((p) => p.departments.length + p.projects.length === 0 && !p.roles.some((r) => r.head));
   return (
     <main className="employees">
@@ -26,17 +47,17 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
           {byName(chart.departments)
             .filter(([, d]) => d.parent === null)
             .map(([id]) => (
-              <DepartmentBox key={id} id={id} chart={chart} pick={pick} />
+              <DepartmentBox key={id} id={id} chart={chart} onChoose={onChoose} />
             ))}
           {byName(chart.projects)
             .filter(([, p]) => p.department === null)
             .map(([id]) => (
-              <ProjectBox key={id} id={id} chart={chart} pick={pick} />
+              <ProjectBox key={id} id={id} chart={chart} onChoose={onChoose} />
             ))}
           {elsewhere.length > 0 && (
             <div className="box" role="group" aria-label="No department or project">
               <h3>No department or project</h3>
-              <People people={elsewhere} roles={(p) => p.roles} otherwise="No role" pick={pick} />
+              <People people={elsewhere} roles={(p) => p.roles} otherwise="No role" onChoose={onChoose} />
             </div>
           )}
         </div>
@@ -45,7 +66,7 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
   );
 }
 
-type BoxProps = { id: string; chart: Chart; pick: Pick };
+type BoxProps = { id: string; chart: Chart; onChoose: Choose };
 
 /** How many boxes this department takes up, so that larger parts of the company get more room. */
 function size(id: string, chart: Chart): number {
@@ -62,7 +83,7 @@ export function here(people: ChartPerson[], type: 'DEPARTMENT' | 'PROJECT', id: 
 }
 
 /** Boxes sit inside each other because authority reaches down. A manager of the outer box also covers the inner ones. */
-function DepartmentBox({ id, chart, pick }: BoxProps) {
+function DepartmentBox({ id, chart, onChoose }: BoxProps) {
   const inner = byName(chart.departments).filter(([, d]) => d.parent === id);
   const projects = byName(chart.projects).filter(([, p]) => p.department === id);
   return (
@@ -71,15 +92,15 @@ function DepartmentBox({ id, chart, pick }: BoxProps) {
       <People
         people={here(chart.people, 'DEPARTMENT', id)}
         roles={(p) => p.roles.filter((r) => r.type === 'COMPANY' || (r.type === 'DEPARTMENT' && r.scope === id))}
-        pick={pick}
+        onChoose={onChoose}
       />
       {inner.length + projects.length > 0 && (
         <div className="inner">
           {inner.map(([child]) => (
-            <DepartmentBox key={child} id={child} chart={chart} pick={pick} />
+            <DepartmentBox key={child} id={child} chart={chart} onChoose={onChoose} />
           ))}
           {projects.map(([project]) => (
-            <ProjectBox key={project} id={project} chart={chart} pick={pick} />
+            <ProjectBox key={project} id={project} chart={chart} onChoose={onChoose} />
           ))}
         </div>
       )}
@@ -87,7 +108,7 @@ function DepartmentBox({ id, chart, pick }: BoxProps) {
   );
 }
 
-function ProjectBox({ id, chart, pick }: BoxProps) {
+function ProjectBox({ id, chart, onChoose }: BoxProps) {
   return (
     <div className="box project" role="group" aria-label={`Project ${chart.projects[id]?.name}`}>
       <h3>
@@ -96,22 +117,22 @@ function ProjectBox({ id, chart, pick }: BoxProps) {
       <People
         people={here(chart.people, 'PROJECT', id)}
         roles={(p) => p.roles.filter((r) => r.type === 'PROJECT' && r.scope === id)}
-        pick={pick}
+        onChoose={onChoose}
       />
     </div>
   );
 }
 
-type PeopleProps = { people: ChartPerson[]; roles: (p: ChartPerson) => ChartPerson['roles']; otherwise?: string; pick: Pick };
+type PeopleProps = { people: ChartPerson[]; roles: (p: ChartPerson) => ChartPerson['roles']; otherwise?: string; onChoose: Choose };
 
 /** Someone who works here without a role here is still a member, which a blank would not say. */
-function People({ people, roles, otherwise = 'Member', pick }: PeopleProps) {
+function People({ people, roles, otherwise = 'Member', onChoose }: PeopleProps) {
   if (people.length === 0) return null;
   return (
     <ul className="people">
       {people.map((p) => (
         <li key={p.id}>
-          <button {...pick(p.id)}>
+          <button onClick={() => onChoose(p.id)}>
             <Avatar name={p.name} />
             <span className="name">{p.name}</span> <span className="detail">{roles(p).map((r) => r.name).join(', ') || otherwise}</span>
           </button>
