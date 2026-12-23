@@ -4,7 +4,7 @@
 
 Store policy expressions as JSONB. Keep an automatically derived relational index of references for dependency review. The JSONB is authoritative. The policy model has no fixed nesting depth. Reject empty logical groups when saving a policy, including a disabled policy. An editor can show unfinished work while the administrator edits.
 
-The [expression evaluator](../engine/src/main/java/accessgraph/Expression.java) runs policy conditions held as a tree of data. JSONB storage, dependency extraction and validation against attribute definitions await the database work.
+The [expression evaluator](../engine/src/main/java/accessgraph/Expression.java) runs policy conditions held as a tree of data. The application stores them as JSONB, checks them on every save and derives the dependency index.
 
 ## Step 9 decisions: missing information
 
@@ -42,7 +42,25 @@ The accepted cost is a more complex evaluator, policy builder and explanation. E
 The caller supplies the project in a request. The application rejects a project that the document does not belong to. Otherwise a Banana lead could approve a Hermes document by claiming to act for Banana.
 
 The operator IN tests whether a list contains a value, such as whether an assignment's project is among a document's projects. Records in lists come from relational tables. Custom employee attributes still allow lists of single values only. A list check inside another list check multiplies the work, so include it in the resource limits set before public hosting.
-## Proposed relational keys
+## Step 13: storing and checking policies
+
+A condition is JSON in which every part names its type. This one means "training is complete".
+
+```json
+{"type": "compare", "left": {"attribute": "user.custom.training_completed"}, "operator": "equal", "right": {"value": true}}
+```
+
+Groups use `and`, `or` and `not`. List checks use `any_item`, `every_item` and `has_items`. A date is written as `{"date": "2027-01-05"}`, because JSON would otherwise return it as text.
+
+Reading is strict, so an unexpected field is an error. Saving then checks every branch of the target and the condition, including parts that evaluation would skip and policies that are disabled. It rejects unknown attributes, comparisons between different types, ordering of values that have no order, and values that are not an option of an enumeration. The error names the exact place.
+
+**Why the check matters.** Suppose a requirement targets documents whose sensitivity is "restrcted". It would never apply, and access it should block would be allowed with no error. A typo in a grant only denies access, which someone would notice.
+
+**Known gap.** The check does not know which roles, departments and projects exist, so a misspelled role id is accepted and never matches. The policy builder should offer these as choices.
+
+Policies can be nested 200 levels deep. The logic has no limit, but JSON parsers do. Saving reports the limit and never shortens a policy.
+
+## Relational keys
 
 | Table | Primary key | Purpose |
 | --- | --- | --- |

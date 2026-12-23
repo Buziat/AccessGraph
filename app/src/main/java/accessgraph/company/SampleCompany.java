@@ -53,21 +53,21 @@ public final class SampleCompany {
         var sharesProject = new AnyItem(new Attribute("user.projects"),
                 new Compare(new Item(), IN, new Attribute("resource.projects")));
         return List.of(
-            new Rule("Training completed", Kind.REQUIREMENT, new Not(sensitivity("public")),
+            new Rule("training", "Training completed", Kind.REQUIREMENT, true, new Not(sensitivity("public")),
                 new Compare(new Attribute("user.custom.training_completed"), EQUAL, new Literal(true))),
             // Handles the exception to managers seeing everything below them.
-            new Rule("Restricted documents need project membership", Kind.REQUIREMENT, sensitivity("restricted"),
-                sharesProject),
+            new Rule("restricted", "Restricted documents need project membership", Kind.REQUIREMENT, true,
+                sensitivity("restricted"), sharesProject),
 
-            new Rule("Everyone reads public documents", Kind.GRANT, action("read"), sensitivity("public")),
+            new Rule("public-read", "Everyone reads public documents", Kind.GRANT, true, action("read"), sensitivity("public")),
             // Checks the owner itself. Comparing both full paths would match siblings through a shared parent.
-            new Rule("Department members read", Kind.GRANT, action("read"), new And(List.of(
+            new Rule("department-read", "Department members read", Kind.GRANT, true, action("read"), new And(List.of(
                 new Compare(new Attribute("resource.owner_type"), EQUAL, new Literal("department")),
                 new Compare(new Attribute("resource.owner"), IN, new Attribute("user.departments"))))),
-            new Rule("Department managers read and approve", Kind.GRANT, action("read", "approve"),
+            new Rule("manager-access", "Department managers read and approve", Kind.GRANT, true, action("read", "approve"),
                 role("manager", "department", IN, new Attribute("resource.owner_departments"))),
-            new Rule("Project members read", Kind.GRANT, action("read"), sharesProject),
-            new Rule("Project leads approve for their project", Kind.GRANT, action("approve"),
+            new Rule("project-read", "Project members read", Kind.GRANT, true, action("read"), sharesProject),
+            new Rule("lead-approve", "Project leads approve for their project", Kind.GRANT, true, action("approve"),
                 role("lead", "project", EQUAL, new Attribute("request.project"))));
     }
 

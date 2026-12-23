@@ -2,7 +2,7 @@
 
 AccessGraph is a simulator for enterprise access management in development. A visitor will select an employee from a fictional company, see what that employee can do, and explore why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are still defined in Java. Stored policies, the API and the React application remain to be built.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. The API and the React application remain to be built.
 
 ## Build and run
 
@@ -39,6 +39,8 @@ The [tests](engine/src/test/java/accessgraph/EngineTest.java) enumerate all 81 t
 The [expression tests](engine/src/test/java/accessgraph/ExpressionTest.java) check 20,000 random policies with missing fields. For each one, a separate two-valued evaluator fills the gaps in every possible way. The real evaluator must return true or false when all versions agree and unknown when they do not.
 
 The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cover department moves, restricted documents, project roles and invalid data. They also compare 19,200 decisions in random department hierarchies with a separate search.
+
+The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects.
 
 The [store tests](app/src/test/java/accessgraph/company/CompanyStoreTest.java) run against PostgreSQL. They check that a loaded company equals the saved one, that simulations stay separate and that the database rejects invalid rows written without Java. Two of them use competing connections, described in the [data model](docs/data-model.md).
 

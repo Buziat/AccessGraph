@@ -3,6 +3,7 @@ package accessgraph.company;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,13 +52,14 @@ class CompanyStoreTest {
     void delete() {
         store.delete(first);
         store.delete(second);
-        for (var table : List.of("departments", "users", "role_assignments", "resources", "resource_projects")) {
+        for (var table : List.of("departments", "users", "role_assignments", "resources", "resource_projects",
+                "policies", "policy_attribute_dependencies")) {
             assertEquals(0, db.sql("SELECT count(*) FROM " + table + " WHERE simulation_id IN (:ids)")
                     .param("ids", List.of(first, second)).query(Integer.class).single());
         }
     }
 
-    private Company load(UUID simulation) { return store.load(simulation, SampleCompany.defaultRules()); }
+    private Company load(UUID simulation) { return store.load(simulation); }
 
     @Test
     void loadsExactlyWhatWasSaved() {
@@ -159,6 +161,78 @@ class CompanyStoreTest {
             db.sql("UPDATE users SET display_name = :n WHERE simulation_id = :s AND user_id = 'henry'")
                     .param("n", name).param("s", first).update();
         });
+    }
+
+    private Rule rule(String id) {
+        return sample.rules().stream().filter(r -> r.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    private Set<String> dependencies(UUID simulation, String policy) {
+        return new HashSet<>(db.sql("SELECT attribute_key FROM policy_attribute_dependencies "
+                + "WHERE simulation_id = :s AND policy_id = :p").param("s", simulation).param("p", policy)
+                .query(String.class).list());
+    }
+
+    /** The point of storing policies. An administrator changes a decision with data, not Java. */
+    @Test
+    void editingAPolicyChangesDecisions() {
+        var read = request("henry", "read", "hermes-plan");
+        assertEquals(Decision.DENY, load(first).decide(read, Mode.STANDARD).decision());
+
+        // Limit the training requirement to restricted documents, using JSON as an editor would send it.
+        var training = rule("training");
+        store.savePolicy(first, new Rule(training.id(), training.name(), training.kind(), true, PolicyJson.read("""
+                {"type": "compare", "left": {"attribute": "resource.sensitivity"}, "operator": "equal",
+                 "right": {"value": "restricted"}}"""), training.condition()));
+        assertEquals(Decision.PERMIT, load(first).decide(read, Mode.STANDARD).decision());
+        assertEquals(Decision.DENY, load(second).decide(read, Mode.STANDARD).decision());
+        // Editing keeps the policy's place, so explanations stay in the same order.
+        assertEquals(sample.rules().stream().map(Rule::id).toList(), load(first).rules().stream().map(Rule::id).toList());
+
+        // Turning off the restricted rule lets Sally's manager role reach the prototype.
+        var prototype = request("sally", "read", "prototype");
+        assertEquals(Decision.DENY, load(first).decide(prototype, Mode.STANDARD).decision());
+        var restricted = rule("restricted");
+        store.savePolicy(first, new Rule(restricted.id(), restricted.name(), restricted.kind(), false,
+                restricted.applies(), restricted.condition()));
+        assertEquals(Decision.PERMIT, load(first).decide(prototype, Mode.STANDARD).decision());
+    }
+
+    @Test
+    void dependenciesFollowEveryEdit() {
+        assertEquals(Set.of("training_completed"), dependencies(first, "training"));
+        assertEquals(Set.of(), dependencies(first, "restricted"));
+
+        // A disabled policy still counts. It could be enabled again.
+        var training = rule("training");
+        store.savePolicy(first, new Rule("training", "Training", training.kind(), false, training.applies(), training.condition()));
+        assertEquals(Set.of("training_completed"), dependencies(first, "training"));
+        databaseRejects("DELETE FROM user_attribute_definitions WHERE simulation_id = :s");
+
+        store.savePolicy(first, new Rule("training", "Training", training.kind(), true, training.applies(), training.applies()));
+        assertEquals(Set.of(), dependencies(first, "training"));
+        assertEquals(Set.of("training_completed"), dependencies(second, "training"));
+    }
+
+    @Test
+    void rejectedEditLeavesThePolicyUnchanged() {
+        var training = rule("training");
+        var typo = PolicyJson.read("""
+                {"type": "compare", "left": {"attribute": "user.custom.trianing_completed"}, "operator": "equal",
+                 "right": {"value": true}}""");
+        assertThrows(IllegalArgumentException.class, () -> store.savePolicy(first,
+                new Rule("training", "Changed", training.kind(), true, training.applies(), typo)));
+        assertThrows(IllegalArgumentException.class, () -> store.savePolicy(UUID.randomUUID(), training));
+        // Fails after the policy row is written, so this also proves the transaction rolls back.
+        db.sql("ALTER TABLE policy_attribute_dependencies ADD CONSTRAINT fail_for_test CHECK (policy_id <> 'training') NOT VALID").update();
+        try {
+            assertThrows(DataIntegrityViolationException.class, () -> store.savePolicy(first,
+                    new Rule("training", "Changed", training.kind(), true, training.applies(), training.condition())));
+        } finally {
+            db.sql("ALTER TABLE policy_attribute_dependencies DROP CONSTRAINT fail_for_test").update();
+        }
+        assertEquals(sample, load(first));
+        assertEquals(Set.of("training_completed"), dependencies(first, "training"));
     }
 
     private void databaseRejects(String sql) {

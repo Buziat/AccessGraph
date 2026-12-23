@@ -23,7 +23,7 @@ public class AccessGraphApplication {
             if (store.simulations().isEmpty()) store.create(UUID.randomUUID(), SampleCompany.create());
             var simulation = store.simulations().getFirst();
             System.out.println("\nCompany loaded from PostgreSQL, simulation " + simulation);
-            SampleCompany.print(store.load(simulation, SampleCompany.defaultRules()));
+            SampleCompany.print(store.load(simulation));
         };
     }
 }

@@ -58,7 +58,8 @@ public record Company(Map<String, Department> departments, Map<String, String> p
     public record Resource(String name, String type, String sensitivity, OwnerType ownerType, String owner,
                            Set<String> projects) {}
 
-    public record Rule(String name, Kind kind, Expression applies, Expression condition) {}
+    /** A disabled rule has no effect on decisions. It is still checked, so it is safe to enable later. */
+    public record Rule(String id, String name, Kind kind, boolean enabled, Expression applies, Expression condition) {}
 
     /** The project is present when someone acts on behalf of one project, such as approving for Banana. */
     public record Request(String employee, String action, String resource, Optional<String> project, LocalDate date) {}
@@ -95,10 +96,11 @@ public record Company(Map<String, Department> departments, Map<String, String> p
             }
             for (var id : resource.projects()) find(projects, id);
         }
+        for (var rule : rules) PolicyCheck.check(rule, attributes);
     }
 
     public Result decide(Request request, Mode mode) {
-        var policies = rules.stream().map(r -> new Policy<Facts>(
+        var policies = rules.stream().filter(Rule::enabled).map(r -> new Policy<Facts>(
                 r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate)).toList();
         return AuthorizationEngine.evaluate(facts(request), policies, mode);
     }
@@ -116,7 +118,7 @@ public record Company(Map<String, Department> departments, Map<String, String> p
         facts.put("user.projects", List.copyOf(employee.projects()));
         facts.put("user.roles", employee.roles().stream().map(RoleAssignment::fields).toList());
         // The separate prefix stops a custom attribute from replacing a fact such as user.departments.
-        employee.custom().forEach((key, value) -> facts.put("user.custom." + key, value));
+        employee.custom().forEach((key, value) -> facts.put(PolicyCheck.CUSTOM + key, value));
 
         facts.put("resource.type", resource.type());
         facts.put("resource.sensitivity", resource.sensitivity());

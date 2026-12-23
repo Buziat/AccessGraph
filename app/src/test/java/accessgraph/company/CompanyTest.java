@@ -55,7 +55,7 @@ class CompanyTest {
 
         // A policy that needs less reach can compare the scope with the owner itself.
         var exact = new Company(company.departments(), company.projects(), company.roles(), company.attributes(),
-                company.employees(), company.resources(), List.of(new Rule("Exact department only", Kind.GRANT, new HasItems(new Attribute("user.roles")),
+                company.employees(), company.resources(), List.of(new Rule("exact", "Exact department only", Kind.GRANT, true, new HasItems(new Attribute("user.roles")),
                         SampleCompany.role("manager", "department", EQUAL, new Attribute("resource.owner")))));
         check(DENY, exact, request("sally", "approve", "api"));
         check(PERMIT, exact, request("sally", "approve", "manual"));

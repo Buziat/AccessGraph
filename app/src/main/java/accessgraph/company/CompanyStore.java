@@ -18,10 +18,11 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.company.AttributeDefinition.Type;
 import accessgraph.company.Company.*;
 
-/** Saves and loads one simulation's company. Policies are not stored yet, so the caller supplies the rules. */
+/** Saves and loads one simulation's company, including its policies. */
 @Repository
 public class CompanyStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -38,8 +39,8 @@ public class CompanyStore {
      * different moment, so a change made between two queries could produce a company that never existed.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Company load(UUID simulation, List<Rule> rules) {
-        return read(simulation, rules);
+    public Company load(UUID simulation) {
+        return read(simulation);
     }
 
     @Transactional
@@ -73,12 +74,13 @@ public class CompanyStore {
                     "owner_project_id", r.ownerType() == OwnerType.PROJECT ? r.owner() : null));
             for (var p : r.projects()) insert("resource_projects", simulation, row("resource_id", id, "project_id", p));
         });
+        for (var rule : company.rules()) savePolicy(simulation, rule);
     }
 
     /** Deletes in this order because departments, projects and roles cannot go while anything still uses them. */
     @Transactional
     public void delete(UUID simulation) {
-        for (var table : List.of("resources", "users", "simulations")) {
+        for (var table : List.of("resources", "users", "policies", "simulations")) {
             db.sql("DELETE FROM " + table + " WHERE simulation_id = :s").param("s", simulation).update();
         }
     }
@@ -89,14 +91,52 @@ public class CompanyStore {
      */
     @Transactional
     public void moveDepartment(UUID simulation, String department, Optional<String> parent) {
-        db.sql("SELECT simulation_id FROM simulations WHERE simulation_id = :s FOR UPDATE")
-                .param("s", simulation).query(UUID.class).optional().orElseThrow(() -> unknown(simulation));
-        read(simulation, List.of()).moveDepartment(department, parent);
+        lock(simulation);
+        read(simulation).moveDepartment(department, parent);
         db.sql("UPDATE departments SET parent_id = :parent WHERE simulation_id = :s AND department_id = :id")
                 .param("parent", parent.orElse(null)).param("s", simulation).param("id", department).update();
     }
 
-    private Company read(UUID simulation, List<Rule> rules) {
+    /**
+     * Creates or replaces a policy. This is the only way policies are written. The dependency rows come from
+     * the checked expressions in the same transaction, so they cannot disagree with the policy.
+     */
+    @Transactional
+    public void savePolicy(UUID simulation, Rule rule) {
+        lock(simulation);
+        var dependencies = PolicyCheck.check(rule, attributes(simulation));
+        db.sql("""
+                INSERT INTO policies (simulation_id, policy_id, name, kind, enabled, position, applies, condition)
+                VALUES (:s, :id, :name, :kind, :enabled,
+                    (SELECT coalesce(max(position), 0) + 1 FROM policies WHERE simulation_id = :s),
+                    CAST(:applies AS jsonb), CAST(:condition AS jsonb))
+                ON CONFLICT (simulation_id, policy_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
+                    enabled = excluded.enabled, applies = excluded.applies, condition = excluded.condition
+                """)
+                .param("s", simulation).param("id", rule.id()).param("name", rule.name())
+                .param("kind", rule.kind().name().toLowerCase()).param("enabled", rule.enabled())
+                .param("applies", PolicyJson.write(rule.applies())).param("condition", PolicyJson.write(rule.condition()))
+                .update();
+        db.sql("DELETE FROM policy_attribute_dependencies WHERE simulation_id = :s AND policy_id = :id")
+                .param("s", simulation).param("id", rule.id()).update();
+        for (var key : dependencies) insert("policy_attribute_dependencies", simulation,
+                row("policy_id", rule.id(), "attribute_key", key));
+    }
+
+    /** Makes changes to one simulation take turns. Other simulations are unaffected. */
+    private void lock(UUID simulation) {
+        db.sql("SELECT simulation_id FROM simulations WHERE simulation_id = :s FOR UPDATE")
+                .param("s", simulation).query(UUID.class).optional().orElseThrow(() -> unknown(simulation));
+    }
+
+    private Map<String, AttributeDefinition> attributes(UUID simulation) {
+        return map(simulation, "user_attribute_definitions", "attribute_key", row -> new AttributeDefinition(
+                row.getString("label"), type(row.getString("value_type")),
+                Optional.ofNullable(row.getString("item_type")).map(CompanyStore::type),
+                List.of((String[]) row.getArray("options").getArray())));
+    }
+
+    private Company read(UUID simulation) {
         if (db.sql("SELECT simulation_id FROM simulations WHERE simulation_id = :s")
                 .param("s", simulation).query(UUID.class).optional().isEmpty()) throw unknown(simulation);
 
@@ -104,10 +144,7 @@ public class CompanyStore {
                 row.getString("name"), Optional.ofNullable(row.getString("parent_id"))));
         var projects = map(simulation, "projects", "project_id", row -> row.getString("name"));
         var roles = map(simulation, "roles", "role_id", row -> row.getString("name"));
-        var attributes = map(simulation, "user_attribute_definitions", "attribute_key", row -> new AttributeDefinition(
-                row.getString("label"), type(row.getString("value_type")),
-                Optional.ofNullable(row.getString("item_type")).map(CompanyStore::type),
-                List.of((String[]) row.getArray("options").getArray())));
+        var attributes = attributes(simulation);
 
         // One query per table, then grouped here. Querying once per employee would slow down as the company grows.
         var userDepartments = links(simulation, "user_departments", "user_id", "department_id");
@@ -139,6 +176,10 @@ public class CompanyStore {
                     user != null ? user : department != null ? department : row.getString("owner_project_id"),
                     resourceProjects.getOrDefault(row.getString("resource_id"), Set.of()));
         });
+        var rules = db.sql("SELECT * FROM policies WHERE simulation_id = :s ORDER BY position").param("s", simulation)
+                .query((row, number) -> new Rule(row.getString("policy_id"), row.getString("name"),
+                        Kind.valueOf(row.getString("kind").toUpperCase()), row.getBoolean("enabled"),
+                        PolicyJson.read(row.getString("applies")), PolicyJson.read(row.getString("condition")))).list();
         return new Company(departments, projects, roles, attributes, employees, resources, rules);
     }
 
