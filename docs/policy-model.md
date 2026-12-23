@@ -24,6 +24,22 @@ Each condition is judged alone. "A or not A" is therefore unknown when A is miss
 
 The rules for "any" and "every" differ on an empty list. "No certification is expired" is true for someone with none, while "every certification is unexpired" is unknown. A grant that needs at least one certification must also check that the list has items. The policy builder should point this out when a rule negates "any".
 
+## Step 10 decision: scoped roles
+
+A role assignment keeps its role, scope type and scope together as one record. "Any item" and "every item" apply a whole condition to one record at a time. A project lead rule reads as follows.
+
+> Any role assignment where role = Lead AND scope type = project AND scope = the request's project
+
+Keeping separate lists of roles and projects would let Sally, who leads Banana and contributes to Hermes, approve Hermes documents. Checking the scope type prevents a department from matching a project with the same identifier. One rule covers every current and future project. Role and project membership can also be checked alone.
+
+The accepted cost is a more complex evaluator, policy builder and explanation. Explain mode reports a result for each assignment, so an administrator can see which one matched.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Java works out the relevant roles before evaluation | Policies are shorter, but the scope rule is hidden from the administrator. |
+| Combined labels such as Lead:Banana | Each project needs its own policy, and a policy cannot refer to leads in general. |
+
+The operator IN tests whether a list contains a value, such as whether an assignment's project is among a document's projects. Records in lists come from relational tables. Custom employee attributes still allow lists of single values only. A list check inside another list check multiplies the work, so include it in the resource limits set before public hosting.
 ## Proposed relational keys
 
 | Table | Primary key | Purpose |

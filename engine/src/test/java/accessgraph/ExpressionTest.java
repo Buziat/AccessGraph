@@ -27,11 +27,11 @@ public final class ExpressionTest {
     }
 
     private static Expression any(String attribute, Operator operator, Object value) {
-        return new AnyItem(new Attribute(attribute), operator, new Literal(value));
+        return new AnyItem(new Attribute(attribute), new Compare(new Item(), operator, new Literal(value)));
     }
 
     private static Expression every(String attribute, Operator operator, Object value) {
-        return new EveryItem(new Attribute(attribute), operator, new Literal(value));
+        return new EveryItem(new Attribute(attribute), new Compare(new Item(), operator, new Literal(value)));
     }
 
     private static Expression and(Expression... children) { return new And(List.of(children)); }
@@ -114,18 +114,79 @@ public final class ExpressionTest {
 
         // Bad comparisons stay unknown under NOT and carry a different reason from missing data.
         for (var bad : List.of(compare("level", EQUAL, "3"), compare("name", LESS, "Beginner"),
-                compare("scores", EQUAL, 70), any("scores", EQUAL, "70"), any("level", EQUAL, 3),
+                compare("scores", EQUAL, 70), compare("level", IN, 3), any("level", EQUAL, 3),
                 every("level", EQUAL, 3), new HasItems(new Attribute("level")))) {
             expect(UNKNOWN, not(bad).evaluate(facts));
             expect(Reason.TYPE_MISMATCH, bad.explain(facts).getFirst().reason());
         }
         expect(Reason.MISSING, compare("absent", EQUAL, 1).explain(facts).getFirst().reason());
 
+        expect(UNKNOWN, not(any("scores", EQUAL, "70")).evaluate(facts));
+        expect(TRUE, compare("level", IN, List.of(1, 3)).evaluate(facts));
+        expect(FALSE, compare("level", IN, List.of(1, 2)).evaluate(facts));
+        expect(FALSE, compare("level", IN, List.of()).evaluate(facts));
+        expect(UNKNOWN, new Compare(new Item(), EQUAL, new Literal(3)).evaluate(facts));
+
         rejects(() -> new And(List.of()));
         rejects(() -> new Or(List.of()));
         rejects(() -> new Literal(null));
         rejects(() -> new Literal(1.5));
         rejects(() -> new Literal(List.of(List.of(1))));
+        rejects(() -> new Facts(Map.of("roles", List.of(Map.of("role", List.of("Lead"))))));
+        rejects(() -> new Facts(Map.of("role", Map.of("role", "Lead"))));
+    }
+
+    private static Expression field(String name, Operator operator, Operand value) {
+        return new Compare(new ItemField(name), operator, value);
+    }
+
+    private static Map<String, Object> role(String role, String type, String scope) {
+        return Map.of("role", role, "scope_type", type, "scope", scope);
+    }
+
+    private static Facts with(List<?> roles, String project) {
+        return new Facts(Map.of("user.roles", roles, "request.project", project));
+    }
+
+    /** Step 10. A role and its scope are checked together, on one assignment at a time. */
+    private static void scopedRoles() {
+        var engineer = Map.of("role", "Software Engineer", "scope_type", "company");
+        var sally = List.of(engineer, role("Lead", "project", "Banana"), role("Contributor", "project", "Hermes"));
+        var isLead = field("role", EQUAL, new Literal("Lead"));
+        var forProject = field("scope_type", EQUAL, new Literal("project"));
+        var thisProject = field("scope", EQUAL, new Attribute("request.project"));
+        var leadsProject = new AnyItem(new Attribute("user.roles"), and(isLead, forProject, thisProject));
+
+        expect(Decision.PERMIT, decide(with(sally, "Banana"), Kind.GRANT, leadsProject));
+        expect(Decision.DENY, decide(with(sally, "Hermes"), Kind.GRANT, leadsProject));
+        // The bug this design avoids. Two separate checks can be satisfied by two different assignments.
+        var roles = new Attribute("user.roles");
+        var separated = and(new AnyItem(roles, isLead), new AnyItem(roles, thisProject));
+        expect(TRUE, separated.evaluate(with(sally, "Hermes")));
+        // A department called Hermes is not the project called Hermes.
+        expect(Decision.DENY, decide(with(List.of(role("Lead", "department", "Hermes")), "Hermes"), Kind.GRANT, leadsProject));
+        // The same policy covers a new project, and role or membership can still be checked alone.
+        expect(Decision.PERMIT, decide(with(List.of(role("Lead", "project", "Project 50")), "Project 50"), Kind.GRANT, leadsProject));
+        expect(TRUE, new AnyItem(roles, isLead).evaluate(with(sally, "Hermes")));
+        expect(TRUE, new AnyItem(roles, and(forProject, thisProject)).evaluate(with(sally, "Hermes")));
+        // No assignments is a known false. An unspecified project is unknown.
+        expect(FALSE, leadsProject.evaluate(with(List.of(), "Hermes")));
+        expect(UNKNOWN, leadsProject.evaluate(new Facts(Map.of("user.roles", sally))));
+
+        // Explain shows each assignment, so an administrator can see which one matched.
+        var perAssignment = leadsProject.explain(with(sally, "Banana")).stream().filter(f -> f.depth() == 1).toList();
+        expect(List.of(FALSE, TRUE, FALSE), perAssignment.stream().map(Finding::value).toList());
+        expect(sally, perAssignment.stream().map(Finding::item).toList());
+
+        // After an inner list check, the outer condition still refers to its own item.
+        var inner = new AnyItem(new Literal(List.of("x")), new Compare(new Item(), EQUAL, new Literal("x")));
+        expect(TRUE, new AnyItem(roles, and(inner, isLead)).evaluate(with(sally, "Banana")));
+        expect(UNKNOWN, and(new AnyItem(roles, isLead), isLead).evaluate(with(sally, "Banana")));
+
+        // A resource in several projects. One shared project is enough.
+        var sharesProject = new AnyItem(roles, and(forProject, field("scope", IN, new Attribute("resource.projects"))));
+        expect(TRUE, sharesProject.evaluate(new Facts(Map.of("user.roles", sally, "resource.projects", List.of("Hermes", "Kiwi")))));
+        expect(FALSE, sharesProject.evaluate(new Facts(Map.of("user.roles", sally, "resource.projects", List.of("Kiwi")))));
     }
 
     private static void explanations() {
@@ -204,9 +265,10 @@ public final class ExpressionTest {
     public static void main(String[] args) {
         designDecisions();
         comparisons();
+        scopedRoles();
         explanations();
         int cases = unknownOnlyWhenItMatters();
         deepNesting();
-        System.out.println("PASS  Step 9 decisions, comparisons, " + cases + " random policies and 100000 nested groups");
+        System.out.println("PASS  Step 9 decisions, comparisons, scoped roles, " + cases + " random policies and 100000 nested groups");
     }
 }

@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 /**
  * Immutable attribute values for one request, keyed by name such as "user.training_completed".
  * An absent key means the information is missing. That differs from false and from an empty list.
+ * A list item is a single value or a record of named fields, such as one role assignment.
  */
 public record Facts(Map<String, Object> values) {
     public Facts {
@@ -37,7 +38,15 @@ public record Facts(Map<String, Object> values) {
     }
 
     private static Object normalizeItem(Object item) {
-        if (item instanceof List<?>) throw new IllegalArgumentException("Lists cannot contain lists");
-        return normalize(item);
+        if (item instanceof Map<?, ?> fields) {
+            return fields.entrySet().stream().collect(Collectors.toUnmodifiableMap(
+                    e -> (String) e.getKey(), e -> normalizeSingle(e.getValue())));
+        }
+        return normalizeSingle(item);
+    }
+
+    private static Object normalizeSingle(Object value) {
+        if (value instanceof List<?>) throw new IllegalArgumentException("Lists cannot contain lists");
+        return normalize(value);
     }
 }
