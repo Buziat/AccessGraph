@@ -173,7 +173,7 @@ The accepted cost is that someone has to look. The history makes that possible. 
 
 **Step 21 decision.** Whoever may record training may record it for everyone, including themselves. The risk is accepted when the right is given.
 
-That holds only if the person giving the right knows it is included. It used to be a hidden part of managing people. It is now a separate right, `edit_attributes`, which covers training and any other attribute an administrator defines. It has its own policy and appears by name in previews and in the overview. Human Resources has both by default, and an administrator can switch this one off alone.
+That holds only if the person giving the right knows it is included. It used to be a hidden part of managing people. It is now a separate right, `edit_attributes`, asked about one fact at a time. This policy covers training only. Section 15 covers every other fact. It has its own policy and appears by name in previews and in the overview. Human Resources has both by default, and an administrator can switch this one off alone.
 
 | Alternative | Why it was not chosen |
 | --- | --- |
@@ -197,7 +197,8 @@ A sentence says who can do what with which documents. Every blank is a list of c
 | Everyone can … | A grant. |
 | Only people with a role can … | A requirement. It takes access away and gives none. |
 | Only members of … can … | A requirement. |
-| Only people with a completed record can … | A requirement. |
+| People with a record of … can … | A grant. |
+| Only people with a record of … can … | A requirement. A yes-or-no record has to be yes, a choice one of those named, a number at least the one given, and a date today or later. |
 
 | Alternative | Why it was not chosen |
 | --- | --- |
@@ -208,13 +209,13 @@ A sentence says who can do what with which documents. Every blank is a list of c
 
 **The preview says why a policy gives someone nothing.** "Everyone can read restricted documents" sounds as if it opens them, and it changes nothing, because required rules always win. The preview names each required rule that still refuses someone the policy fits, and whom it refuses. The reasons could reveal who lacks training, so someone who may not inspect access does not get them.
 
-The accepted cost is that some policies do not fit a sentence, such as one that needs a role and a training record together. Two policies often solve this, one with "can" and one with "only". For the rest, the API still accepts any logic, and shows it before confirming.
+The accepted cost is that some policies do not fit a sentence, such as one that needs a role and a record together. Two policies often solve this, one with "can" and one with "only". For the rest, the API still accepts any logic, and shows it before confirming.
 
 - **"Only … can see" also limits reading and approving.** Whoever can use a document can see it, so limiting sight alone would hide nothing.
 - **Leads and managers of a project approve for that project.** For a document that two projects share, a role in one does not approve on behalf of the other.
 - **The same policy cannot be added twice.** Turning one copy off would otherwise appear to do nothing.
 - **Policies do not reveal hidden documents.** Someone who may edit policies and may not inspect access sees neither the document’s name nor the policy’s, because the policy’s name contains it.
-- **A policy is turned off, not deleted.** It can be turned on again, and the history stays complete.
+- **A policy is turned off, not deleted.** It can be turned on again, and the history stays complete. The exception is a policy about a fact that is removed, described in section 15.
 
 ## 14. An approved request opens one document for one person
 
@@ -234,6 +235,25 @@ The accepted cost is that exceptions pile up. Nobody remembers one, and it stays
 - **Nobody answers their own request.** An administrator can, because there may be nobody else, and the history shows it.
 - **Asking never reveals a document.** Asking for a hidden document gets the same answer as asking for one that does not exist.
 - **The explanation stays honest.** A bypassed rule is shown as not met, with an exception. It is never shown as met.
+
+## 15. Each fact has its own recorders
+
+**Step 26 decision.** Administrators define new facts about people, such as a security clearance, and policies can use them. A new fact starts with administrators only. They choose who else may record it. Someone who records training therefore gets no say over clearances.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| One right covers every fact | Whoever records training could give themselves a clearance. |
+| Mark each fact as ordinary or sensitive | Every sensitive fact would depend on administrators, and someone has to judge each time which one a fact is. |
+
+The accepted cost is work. Someone has to choose recorders for every fact and keep the list current when people leave or change jobs. If nobody does, administrators end up recording everything. Review lists who may record what.
+
+- **A recorder can record the fact for everyone, including themselves.** That follows Step 21. The risk is accepted when the recorder is chosen.
+- **A recorder cannot choose others.** Only someone who may define facts can.
+- **People see only the facts they may record.** Everyone also sees what is recorded about themselves. An edit names only what changes, so nobody clears a record that they were never shown.
+- **No record is not the same as no.** Both fail a rule, and the explanation says which it was. A new "Only" policy therefore refuses everyone until their record exists, and the preview names them first.
+- **A fact is yes or no, one of several choices, a number or a date.** The type cannot change later, because nothing says what an old value would mean as another type.
+- **A choice stays while someone has it on record or a policy names it.**
+- **Removing a fact never changes access to a document.** An active policy that uses the fact blocks the removal and is named. Once it is off, the fact, every record of it and the policy go together, and the preview says so. That takes the right to edit policies as well.
 
 ## Acceptance examples
 

@@ -49,14 +49,12 @@ public class CompanyStore {
         company.projects().forEach((id, p) -> insert("projects", simulation, row("project_id", id, "name", p.name(),
                 "department_id", p.department().orElse(null))));
         company.roles().forEach((id, name) -> insert("roles", simulation, row("role_id", id, "name", name)));
-        company.attributes().forEach((key, a) -> insert("user_attribute_definitions", simulation, row(
-                "attribute_key", key, "label", a.label(), "value_type", a.type().name().toLowerCase(),
-                "item_type", a.itemType().map(t -> t.name().toLowerCase()).orElse(null),
-                "options", a.options().toArray(String[]::new))));
+        company.attributes().forEach((key, a) -> saveFact(simulation, key, a, Set.of()));
         company.employees().forEach((id, e) -> {
             savePerson(simulation, id, e);
             for (var r : e.roles()) insert("role_assignments", simulation, assignment(id, r));
             saveGiving(simulation, id, e.mayGive());
+            replaceLinks(simulation, "fact_recorders", "user_id", id, "attribute_key", e.mayRecord());
         });
         company.resources().forEach((id, r) -> saveDocument(simulation, id, r));
         savePending(simulation, company.pending());
@@ -150,6 +148,28 @@ public class CompanyStore {
         replaceLinks(simulation, "role_givers", "user_id", person, "role_id", roles);
     }
 
+    /** Creates or changes a fact, and replaces who may record it. */
+    @Transactional
+    public void saveFact(UUID simulation, String key, AttributeDefinition fact, Set<String> recorders) {
+        db.sql("""
+                INSERT INTO user_attribute_definitions (simulation_id, attribute_key, label, value_type, item_type, options)
+                VALUES (:s, :key, :label, :type, :item, :options)
+                ON CONFLICT (simulation_id, attribute_key) DO UPDATE SET label = excluded.label, value_type = excluded.value_type,
+                    item_type = excluded.item_type, options = excluded.options
+                """).param("s", simulation).param("key", key).param("label", fact.label()).param("type", fact.type().name().toLowerCase())
+                .param("item", fact.itemType().map(t -> t.name().toLowerCase()).orElse(null)).param("options", fact.options().toArray(String[]::new)).update();
+        replaceLinks(simulation, "fact_recorders", "attribute_key", key, "user_id", recorders);
+    }
+
+    /** Also removes every record of the fact and the policies that use it. The caller has checked that those are off. */
+    @Transactional
+    public void removeFact(UUID simulation, String key) {
+        for (var sql : List.of("UPDATE users SET attributes = attributes - :key WHERE simulation_id = :s",
+                "DELETE FROM policies WHERE simulation_id = :s AND policy_id IN (SELECT policy_id FROM policy_attribute_dependencies WHERE simulation_id = :s AND attribute_key = :key)",
+                "DELETE FROM user_attribute_definitions WHERE simulation_id = :s AND attribute_key = :key"))
+            db.sql(sql).param("s", simulation).param("key", key).update();
+    }
+
     /** Replaces all of one person's exceptions. */
     @Transactional
     public void saveExceptions(UUID simulation, String person, Map<String, Set<String>> exceptions) {
@@ -160,7 +180,7 @@ public class CompanyStore {
         });
     }
 
-    /** Creates or replaces everything about a person except their roles, the right to give some out and their exceptions. */
+    /** Creates or replaces everything about a person except their roles, their exceptions and what they may give out or record. */
     @Transactional
     public void savePerson(UUID simulation, String id, Employee person) {
         db.sql("""
@@ -294,6 +314,7 @@ public class CompanyStore {
                 row.getString("name"), Optional.ofNullable(row.getString("department_id"))));
         var roles = map(simulation, "roles", "role_id", row -> row.getString("name"));
         var giving = links(simulation, "role_givers", "user_id", "role_id");
+        var recording = links(simulation, "fact_recorders", "user_id", "attribute_key");
         var attributes = attributes(simulation);
 
         // One query per table, then grouped here. Querying once per employee would slow down as the company grows.
@@ -316,6 +337,7 @@ public class CompanyStore {
             return new Employee(row.getString("display_name"), userDepartments.getOrDefault(id, Set.of()),
                     userProjects.getOrDefault(id, Set.of()), assignments.getOrDefault(id, List.of()),
                     AttributeJson.read(row.getString("attributes"), attributes), giving.getOrDefault(id, Set.of()),
+                    recording.getOrDefault(id, Set.of()),
                     exceptions.getOrDefault(id, Map.of()));
         });
 

@@ -6,12 +6,15 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import accessgraph.AuthorizationEngine;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
@@ -20,13 +23,14 @@ import accessgraph.company.Company.*;
 /**
  * Who would gain or lose access. The policy is null unless the change adds or alters one. The token identifies this
  * change with exactly what is shown. Blocked explains why a policy that gives access gives some people none.
- * Bypassed names the required rules that an exception goes past, or would if a request for it were approved. Confirming sends it back, so a confirmation cannot apply to something nobody was shown.
+ * Bypassed names the required rules that an exception goes past, or would if a request for it were approved.
+ * The removal is null unless a fact is removed. Confirming sends the token back, so a confirmation cannot apply to something nobody was shown.
  *
  * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
  * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
 public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText policy, List<Blocked> blocked, List<String> bypassed,
-                      boolean partial, String token) {
+                      Removal removal, boolean partial, String token) {
     /** The document is null when the effect concerns administering the company. Roles and places are listed by name. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
@@ -37,6 +41,9 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
     /** These people fit the new policy, and this required rule still refuses them at least part of what it gives. */
     public record Blocked(String policy, List<String> people) {}
 
+    /** What goes away together with a fact: this many people's records, and these policies, which are switched off. */
+    public record Removal(int records, List<String> policies) {}
+
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
     static Preview of(Change change, Company before, Company after, String actor, LocalDate date) {
         boolean partial = !before.mayAdminister(actor, "inspect_access", date);
@@ -45,11 +52,15 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
         // A document that does not exist yet is the one they are adding.
         if (partial) documents.removeIf(id -> before.resources().containsKey(id) && !before.canSee(actor, id, date));
 
+        // Renaming a fact changes nobody's rights, so both sides use the new name.
+        var labels = new HashMap<String, String>();
+        before.attributes().forEach((id, a) -> labels.put(id, a.label()));
+        after.attributes().forEach((id, a) -> labels.put(id, a.label()));
         var effects = new ArrayList<Effect>();
         for (var employee : union(before.employees().keySet(), after.employees().keySet())) {
             var name = (after.employees().containsKey(employee) ? after : before).employees().get(employee).name();
             if (!partial) compare(effects, employee, name, null, null,
-                    administration(before, employee, date), administration(after, employee, date));
+                    administration(before, employee, date, labels), administration(after, employee, date, labels));
             for (var document : documents)
                 compare(effects, employee, name, document,
                         (after.resources().containsKey(document) ? after : before).resources().get(document).name(),
@@ -70,8 +81,11 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
             case Change.Approve(var employee, Reading reading) -> after.ruleNames(after.employees().get(employee).exceptions().get(reading.document()));
             default -> List.<String>of();
         };
-        return new Preview(List.copyOf(effects), waiting, policy, blocked, bypassed, partial,
-                token(change, List.of(effects, waiting, blocked, bypassed), policy));
+        var removal = change instanceof Change.RemoveFact(var fact) ? new Removal(
+                (int) before.employees().values().stream().filter(p -> p.custom().containsKey(fact)).count(),
+                before.rulesUsing(fact).stream().map(r -> before.nameFor(r, actor, date)).toList()) : null;
+        return new Preview(List.copyOf(effects), waiting, policy, blocked, bypassed, removal, partial,
+                token(change, List.of(effects, waiting, blocked, bypassed, Optional.ofNullable(removal)), policy));
     }
 
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {
@@ -114,13 +128,19 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
     }
 
     static List<String> administration(Company company, String employee, LocalDate date) {
+        return administration(company, employee, date, company.attributes().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().label())));
+    }
+
+    private static List<String> administration(Company company, String employee, LocalDate date, Map<String, String> labels) {
         if (!company.employees().containsKey(employee)) return List.of();
         // "May assign roles" would hide the difference between giving out one harmless role and giving out all of them.
-        // The same goes for approving members. Whoever approves those also approves roles there, so roles are not repeated.
+        // The same goes for recording facts and for approving members. Whoever approves those also approves roles there, so roles are not repeated.
         var rights = new ArrayList<>(Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
-                .filter(a -> !Set.of(Company.ASSIGN_ROLES, Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS).contains(a))
+                .filter(a -> !Set.of(Company.ASSIGN_ROLES, Company.EDIT_ATTRIBUTES, Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS).contains(a))
                 .filter(a -> company.mayAdminister(employee, a, date)).toList());
         for (var role : company.assignableRoles(employee, date)) rights.add("assign_role:" + company.roles().get(role));
+        for (var fact : company.recordableFacts(employee, date)) rights.add("record_fact:" + labels.get(fact));
         var places = company.approvablePlaces(employee, date);
         for (var place : places) rights.add("approve_members:" + company.nameOf(place));
         // Whoever approves members of a place normally answers for its documents too. Lists only the ones that differ.

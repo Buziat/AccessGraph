@@ -3,6 +3,7 @@ package accessgraph.company;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -28,6 +29,9 @@ public sealed interface Change {
 
     /** The roles that this change gives out or takes away, or whose giving it changes. */
     default List<String> assignedRoles(Company company) { return List.of(); }
+
+    /** The facts about a person that this change records or clears. */
+    default Set<String> recordedFacts(Company company) { return Set.of(); }
 
     /** The request that this change answers, if there is one. */
     default Optional<Ask> ask() { return Optional.empty(); }
@@ -110,24 +114,31 @@ public sealed interface Change {
 
     /**
      * The person is empty when adding someone. Joining a department or project may have to wait for
-     * approval. Roles are assigned separately, because that needs another right.
+     * approval. Roles are assigned separately, because that needs another right. The attributes name only what changes,
+     * so nobody clears a record that they were never shown.
      */
     record SavePerson(Optional<String> person, String name, List<String> departments, List<String> projects,
                       JsonNode attributes) implements Change {
         public SavePerson { requireName(name); }
         public String action() { return "edit_people"; }
 
-        /** Someone who may change only attributes can still save a person when nothing else is different. */
+        public Set<String> recordedFacts(Company company) {
+            var old = person.map(company.employees()::get).map(Employee::custom).orElse(Map.of());
+            var now = changed(company).custom();
+            var facts = new TreeSet<>(old.keySet());
+            facts.addAll(now.keySet());
+            facts.removeIf(fact -> Objects.equals(old.get(fact), now.get(fact)));
+            return facts;
+        }
+
+        /** Someone who may only record facts can still save a person when nothing else is different. */
         public Set<String> actions(Company company) {
             var old = person.map(company.employees()::get);
             if (person.isPresent() && old.isEmpty()) return Set.of(action());
             var now = changed(company);
-            var actions = new TreeSet<String>();
-            if (!now.custom().equals(old.map(Employee::custom).orElse(Map.of()))) actions.add(Company.EDIT_ATTRIBUTES);
-            boolean onlyAttributes = old.isPresent() && now.name().equals(old.get().name())
+            boolean onlyFacts = old.isPresent() && now.name().equals(old.get().name())
                     && now.departments().equals(old.get().departments()) && now.projects().equals(old.get().projects());
-            if (!onlyAttributes || actions.isEmpty()) actions.add(action());
-            return actions;
+            return onlyFacts && !recordedFacts(company).isEmpty() ? Set.of() : Set.of(action());
         }
 
         public Company applyTo(Company company, Context context) { return company.proposePerson(person.orElse(context.newId()), changed(company), context.actor(), context.date()); }
@@ -136,8 +147,8 @@ public sealed interface Change {
             var before = person.map(company.employees()::get);
             if (person.isPresent() && before.isEmpty()) throw new IllegalArgumentException("Unknown id " + person.get());
             return new Employee(name.strip(), Set.copyOf(departments), Set.copyOf(projects),
-                    before.map(Employee::roles).orElse(List.of()), AttributeJson.read(attributes, company.attributes()),
-                    before.map(Employee::mayGive).orElse(Set.of()), before.map(Employee::exceptions).orElse(Map.of()));
+                    before.map(Employee::roles).orElse(List.of()), AttributeJson.update(before.map(Employee::custom).orElse(Map.of()), attributes, company.attributes()),
+                    before.map(Employee::mayGive).orElse(Set.of()), before.map(Employee::mayRecord).orElse(Set.of()), before.map(Employee::exceptions).orElse(Map.of()));
         }
     }
 
@@ -175,6 +186,36 @@ public sealed interface Change {
     record RemovePerson(String person) implements Change {
         public String action() { return "edit_people"; }
         public Company applyTo(Company company, Context context) { return company.removePerson(person); }
+    }
+
+    /** The fact is empty when adding one. The recorders are the people besides administrators who may record it. */
+    record SaveFact(Optional<String> fact, String label, AttributeDefinition.Type type, List<String> options, List<String> recorders) implements Change {
+        private static final Set<AttributeDefinition.Type> TYPES = Set.of(AttributeDefinition.Type.BOOLEAN, AttributeDefinition.Type.ENUMERATION,
+                AttributeDefinition.Type.NUMBER, AttributeDefinition.Type.DATE);
+
+        public SaveFact {
+            requireName(label);
+            if (!TYPES.contains(type)) throw new IllegalArgumentException("A fact is yes or no, a choice, a number or a date");
+            options = options.stream().map(String::strip).toList();
+            if (type == AttributeDefinition.Type.ENUMERATION && options.isEmpty()) throw new IllegalArgumentException("Add at least one choice");
+            if (options.size() > 20 || Set.copyOf(options).size() < options.size() || options.stream().anyMatch(o -> o.isEmpty() || o.length() > 60))
+                throw new IllegalArgumentException("Use at most 20 different choices of 1 to 60 characters");
+        }
+
+        public String action() { return Company.DEFINE_FACTS; }
+        public Company applyTo(Company company, Context context) {
+            if (fact.isPresent() && !company.attributes().containsKey(fact.get())) throw new IllegalArgumentException("Unknown id " + fact.get());
+            return company.saveFact(fact.orElse(context.newId()), new AttributeDefinition(label.strip(), type, Optional.empty(), options), Set.copyOf(recorders));
+        }
+    }
+
+    /** Also removes the policies that use the fact, which takes the right to edit policies. */
+    record RemoveFact(String fact) implements Change {
+        public String action() { return Company.DEFINE_FACTS; }
+        public Set<String> actions(Company company) {
+            return company.rulesUsing(fact).isEmpty() ? Set.of(action()) : Set.of(action(), "edit_policies");
+        }
+        public Company applyTo(Company company, Context context) { return company.removeFact(fact); }
     }
 
     /** The document is empty when adding one. */

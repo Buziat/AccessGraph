@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -47,10 +48,12 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public static final String APPROVE_ACCESS = "approve_access";
     /** Needed on top of the right to approve access when a required rule stands in the way. */
     public static final String BYPASS_RULES = "bypass_rules";
-    /** Training and other attributes. Separate from editing people, because policies trust these records. */
+    /** Asked about one fact at a time, such as training. Separate from editing people, because policies trust these records. */
     public static final String EDIT_ATTRIBUTES = "edit_attributes";
+    /** Adding, changing and removing the facts themselves, and choosing who else may record each one. */
+    public static final String DEFINE_FACTS = "define_facts";
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
-            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, APPROVE_ACCESS, BYPASS_RULES, "edit_organization", "edit_people", EDIT_ATTRIBUTES,
+            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, APPROVE_ACCESS, BYPASS_RULES, DEFINE_FACTS, "edit_organization", "edit_people", EDIT_ATTRIBUTES,
                     "edit_documents", "inspect_access");
     /** Fixed lists, so a misspelled type cannot slip past a requirement that names it. */
     public static final List<String> DOCUMENT_TYPES = List.of("budget", "design", "manual", "plan", "report");
@@ -105,15 +108,16 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /**
      * Lists direct memberships only. Custom attributes are the ones administrators define.
      * The roles in mayGive are the ones this person may give out, which is separate from holding them.
+     * The facts in mayRecord are the ones this person was chosen to record, about anyone.
      * The exceptions are the documents this person may read whatever their memberships and roles say. Each lists the ids
      * of the required rules that its approver let them past. Any other required rule still applies.
      */
     public record Employee(String name, Set<String> departments, Set<String> projects,
                            List<RoleAssignment> roles, Map<String, Object> custom, Set<String> mayGive,
-                           Map<String, Set<String>> exceptions) {
-        /** Someone who may give out no roles and has no exceptions. */
+                           Set<String> mayRecord, Map<String, Set<String>> exceptions) {
+        /** Someone who may give out no roles, was chosen to record nothing and has no exceptions. */
         public Employee(String name, Set<String> departments, Set<String> projects, List<RoleAssignment> roles, Map<String, Object> custom) {
-            this(name, departments, projects, roles, custom, Set.of(), Map.of());
+            this(name, departments, projects, roles, custom, Set.of(), Set.of(), Map.of());
         }
 
         public Employee {
@@ -122,6 +126,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             roles = List.copyOf(roles);
             custom = new Facts(custom).values();
             mayGive = Set.copyOf(mayGive);
+            mayRecord = Set.copyOf(mayRecord);
             exceptions = exceptions.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> Set.copyOf(e.getValue())));
         }
 
@@ -134,7 +139,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         }
 
         Employee withExceptions(Map<String, Set<String>> changed) {
-            return new Employee(name, departments, projects, roles, custom, mayGive, changed);
+            return new Employee(name, departments, projects, roles, custom, mayGive, mayRecord, changed);
         }
 
         Employee with(Ask ask) {
@@ -146,7 +151,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 case RoleAssignment role -> roles.add(role);
                 case Reading reading -> throw new IllegalArgumentException("An exception needs the rules it bypasses");
             }
-            return new Employee(name, departments, projects, roles, custom, mayGive, exceptions);
+            return new Employee(name, departments, projects, roles, custom, mayGive, mayRecord, exceptions);
         }
     }
 
@@ -159,17 +164,23 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /**
      * A document action names a resource. An administrative action concerns the whole company and names none.
      * The project is present when someone acts on behalf of one project, such as approving for Banana.
-     * The role is present when the action is assigning roles, and the ask when it is approving something.
+     * The role is present when the action is assigning roles, the ask when it is approving something, and the fact
+     * when it is recording something about a person.
      */
     public record Request(String employee, String action, Optional<String> resource, Optional<String> project,
-                          Optional<String> role, Optional<Ask> ask, LocalDate date) {
+                          Optional<String> role, Optional<Ask> ask, Optional<String> fact, LocalDate date) {
         public Request(String employee, String action, Optional<String> resource, Optional<String> project, LocalDate date) {
-            this(employee, action, resource, project, Optional.empty(), Optional.empty(), date);
+            this(employee, action, resource, project, Optional.empty(), Optional.empty(), Optional.empty(), date);
         }
 
         /** An administrative action. */
         static Request administer(String employee, String action, Optional<String> role, Optional<Ask> ask, LocalDate date) {
-            return new Request(employee, action, Optional.empty(), Optional.empty(), role, ask, date);
+            return new Request(employee, action, Optional.empty(), Optional.empty(), role, ask, Optional.empty(), date);
+        }
+
+        /** Recording one fact about someone. It does not matter about whom. */
+        static Request record(String employee, String fact, LocalDate date) {
+            return new Request(employee, EDIT_ATTRIBUTES, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(fact), date);
         }
     }
 
@@ -200,6 +211,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 find(roles, id);
                 if (id.equals(ADMINISTRATOR)) throw new IllegalArgumentException("Only an administrator can give out the administrator role");
             }
+            for (var id : employee.mayRecord()) find(attributes, id);
             for (var entry : employee.custom().entrySet()) {
                 var definition = find(attributes, entry.getKey());
                 if (!definition.accepts(entry.getValue()))
@@ -282,6 +294,8 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             throw new IllegalArgumentException(request.action() + (forDocument ? " needs a document" : " does not take a document"));
         if (request.action().equals(ASSIGN_ROLES) != request.role().isPresent())
             throw new IllegalArgumentException(request.action() + (request.role().isPresent() ? " does not take a role" : " needs a role"));
+        if (request.action().equals(EDIT_ATTRIBUTES) != request.fact().isPresent())
+            throw new IllegalArgumentException(request.action() + (request.fact().isPresent() ? " does not take a fact" : " needs a fact"));
         var expected = switch (request.action()) {
             case APPROVE_MEMBERS -> request.ask().filter(Place.class::isInstance).isPresent();
             case APPROVE_ROLES -> request.ask().filter(RoleAssignment.class::isInstance).isPresent();
@@ -306,6 +320,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         request.role().ifPresent(role -> {
             find(roles, role);
             facts.put("request.role_givers", employees.keySet().stream().filter(id -> employees.get(id).mayGive().contains(role)).toList());
+        });
+        request.fact().ifPresent(fact -> {
+            find(attributes, fact);
+            facts.put("request.fact", fact);
+            facts.put("request.recorders", employees.keySet().stream().filter(id -> employees.get(id).mayRecord().contains(fact)).toList());
         });
         request.ask().ifPresent(ask -> {
             var levels = inCharge(ask);
@@ -370,9 +389,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 .anyMatch(action -> allowed(employee, action, resource, date).isPresent());
     }
 
-    /** For actions that concern one role or place at a time, this means at least one. */
+    /** For actions that concern one role, place or fact at a time, this means at least one. */
     public boolean mayAdminister(String employee, String action, LocalDate date) {
         if (action.equals(ASSIGN_ROLES)) return !assignableRoles(employee, date).isEmpty();
+        if (action.equals(EDIT_ATTRIBUTES)) return !recordableFacts(employee, date).isEmpty();
         if (action.equals(APPROVE_MEMBERS)) return !approvablePlaces(employee, date).isEmpty();
         if (action.equals(APPROVE_ROLES)) return roles.keySet().stream().flatMap(role -> places().map(p -> new RoleAssignment(role, p.type(), Optional.of(p.id()))))
                 .anyMatch(role -> mayApprove(employee, role, date));
@@ -385,6 +405,12 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return roles.keySet().stream().sorted().filter(role -> !role.equals(ADMINISTRATOR) || isAdministrator(employee))
                 .filter(role -> decide(Request.administer(employee, ASSIGN_ROLES, Optional.of(role), Optional.empty(), date),
                         Mode.STANDARD).decision() == Decision.PERMIT).toList();
+    }
+
+    /** The facts that this person may record about anyone, including themselves. */
+    public List<String> recordableFacts(String employee, LocalDate date) {
+        return attributes.keySet().stream().sorted()
+                .filter(fact -> decide(Request.record(employee, fact, date), Mode.STANDARD).decision() == Decision.PERMIT).toList();
     }
 
     /**
@@ -542,7 +568,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /** Replaces the roles that this person may give out. */
     public Company setGiving(String id, Set<String> mayGive) {
         var p = find(employees, id);
-        return savePerson(id, new Employee(p.name(), p.departments(), p.projects(), p.roles(), p.custom(), mayGive, p.exceptions()));
+        return savePerson(id, new Employee(p.name(), p.departments(), p.projects(), p.roles(), p.custom(), mayGive, p.mayRecord(), p.exceptions()));
     }
 
     /** Gives the role at once if the actor needs nobody else. Otherwise it waits as a request. */
@@ -557,7 +583,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var remaining = new ArrayList<>(find(employees, employee).roles());
         if (!remaining.remove(role)) throw new IllegalArgumentException("Not assigned");
         var p = employees.get(employee);
-        return savePerson(employee, new Employee(p.name(), p.departments(), p.projects(), remaining, p.custom(), p.mayGive(), p.exceptions()));
+        return savePerson(employee, new Employee(p.name(), p.departments(), p.projects(), remaining, p.custom(), p.mayGive(), p.mayRecord(), p.exceptions()));
     }
 
     /** Adds the person, or replaces the one with this id. Requests for what they now have are settled. */
@@ -581,7 +607,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var departments = new HashSet<>(proposed.departments());
         var projects = new HashSet<>(proposed.projects());
         for (var place : waiting) (place.type() == ScopeType.DEPARTMENT ? departments : projects).remove(place.id());
-        var saved = savePerson(id, new Employee(proposed.name(), departments, projects, proposed.roles(), proposed.custom(), proposed.mayGive(), proposed.exceptions()));
+        var saved = savePerson(id, new Employee(proposed.name(), departments, projects, proposed.roles(), proposed.custom(), proposed.mayGive(), proposed.mayRecord(), proposed.exceptions()));
         return saved.withPending(Stream.concat(saved.pending.stream(), waiting.stream().filter(place -> request(id, place).isEmpty())
                 .map(place -> new Pending(id, place, actor))).toList());
     }
@@ -661,7 +687,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     }
 
     private Map<String, Employee> updated(Function<Employee, Map<String, Set<String>>> exceptions) {
-        return employees.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().withExceptions(exceptions.apply(e.getValue()))));
+        return people((id, p) -> p.withExceptions(exceptions.apply(p)));
     }
 
     /**
@@ -678,6 +704,70 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return new Company(departments, projects, roles, attributes, same ? employees : updated(p -> p.exceptions().entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().stream().filter(id -> !id.equals(rule.id())).collect(Collectors.toSet())))),
                 resources, changed, pending);
+    }
+
+    /**
+     * Adds the fact, or changes the one with this id, and sets who may record it besides administrators. Everyone starts
+     * without a record. The type stays, because nothing says what an old value would mean as another type.
+     */
+    public Company saveFact(String id, AttributeDefinition fact, Set<String> recorders) {
+        for (var person : recorders) find(employees, person);
+        var old = attributes.get(id);
+        if (old != null && (old.type() != fact.type() || !old.itemType().equals(fact.itemType())))
+            throw new IllegalArgumentException("A fact keeps its type. Add another fact instead");
+        if (attributes.entrySet().stream().anyMatch(e -> !e.getKey().equals(id) && e.getValue().label().equalsIgnoreCase(fact.label())))
+            throw new IllegalArgumentException("There is already a fact called “" + fact.label() + "”");
+        var changed = new HashMap<>(attributes);
+        changed.put(id, fact);
+        if (employees.values().stream().map(p -> p.custom().get(id)).anyMatch(value -> value != null && !fact.accepts(value)))
+            throw new IllegalStateException("Someone still has a removed choice on record");
+        for (var rule : rulesUsing(id)) try {
+            PolicyCheck.check(rule, changed);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("A policy still uses a removed choice");
+        }
+        return new Company(departments, projects, roles, changed, people((person, p) -> {
+            var mayRecord = new HashSet<>(p.mayRecord());
+            if (recorders.contains(person)) mayRecord.add(id);
+            else mayRecord.remove(id);
+            return new Employee(p.name(), p.departments(), p.projects(), p.roles(), p.custom(), p.mayGive(), mayRecord, p.exceptions());
+        }), resources, rules, pending);
+    }
+
+    /** The policy's name as this person may know it. The name can contain a document that is hidden from them. */
+    String nameFor(Rule rule, String employee, LocalDate date) {
+        return PolicyText.of(rule, this, mayAdminister(employee, "inspect_access", date) ? resources.keySet()
+                : resources.keySet().stream().filter(id -> canSee(employee, id, date)).collect(Collectors.toSet())).name();
+    }
+
+    /** The policies that look at this fact about a person, including the ones that are switched off. */
+    public List<Rule> rulesUsing(String fact) { return rules.stream().filter(r -> PolicyCheck.check(r, attributes).contains(fact)).toList(); }
+
+    /**
+     * Removes the fact, what is recorded for it, and the policies that use it. Those must be switched off first, so
+     * removing a fact never changes what someone may do with a document.
+     */
+    public Company removeFact(String id) {
+        find(attributes, id);
+        var using = rulesUsing(id);
+        if (using.stream().anyMatch(Rule::enabled)) throw new IllegalStateException("An active policy still uses this fact");
+        var gone = using.stream().map(Rule::id).collect(Collectors.toSet());
+        var changed = new HashMap<>(attributes);
+        changed.remove(id);
+        return new Company(departments, projects, roles, changed, people((person, p) -> {
+            var custom = new HashMap<>(p.custom());
+            custom.remove(id);
+            return new Employee(p.name(), p.departments(), p.projects(), p.roles(), custom, p.mayGive(), without(p.mayRecord(), Set.of(id)),
+                    p.exceptions().entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> without(e.getValue(), gone))));
+        }), resources, rules.stream().filter(r -> !gone.contains(r.id())).toList(), pending);
+    }
+
+    private static Set<String> without(Set<String> ids, Set<String> gone) {
+        return ids.stream().filter(id -> !gone.contains(id)).collect(Collectors.toSet());
+    }
+
+    private Map<String, Employee> people(BiFunction<String, Employee, Employee> change) {
+        return employees.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> change.apply(e.getKey(), e.getValue())));
     }
 
     /** Returns a new snapshot with one department under a different parent, or top level when empty. */

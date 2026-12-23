@@ -3,6 +3,7 @@ import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
 import { approval, byPerson, list, quoted, summary, withoutEffect } from './effects';
+import { Facts } from './Facts';
 import { Logic, Policies } from './Policies';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
@@ -22,6 +23,7 @@ type Props = {
 /** One of these permissions is enough to need the section. */
 const SECTIONS: [Section, string[]][] = [
   ['People', ['edit_people', 'edit_attributes']],
+  ['Facts', ['define_facts']],
   ['Roles', ['assign_roles']],
   ['Departments', ['edit_organization']],
   ['Documents', ['edit_documents']],
@@ -76,9 +78,9 @@ export function Admin({ simulation, viewAs, loaded, permissions, section, onSect
             company={company}
             propose={propose}
             canEdit={permissions.includes('edit_people')}
-            canRecord={permissions.includes('edit_attributes')}
           />
         )}
+        {shown === 'Facts' && <Facts company={company} propose={propose} />}
         {shown === 'Roles' && <Roles company={company} propose={propose} />}
         {shown === 'Roles' && <Giving company={company} propose={propose} />}
         {shown === 'Documents' && <Documents company={company} propose={propose} />}
@@ -482,6 +484,12 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
             ))}
           </ul>
         </div>
+      )}
+      {preview?.removal && (
+        <p className="missing">
+          This also deletes {preview.removal.records === 1 ? 'one person’s record' : `the records of ${preview.removal.records} people`}
+          {preview.removal.policies.length > 0 && ` and removes ${quoted(preview.removal.policies)}`}.
+        </p>
       )}
       {preview && preview.bypassed.length > 0 && (
         <p className="missing">

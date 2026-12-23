@@ -1,10 +1,12 @@
 package accessgraph.company;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import accessgraph.company.AttributeDefinition.Type;
@@ -43,6 +45,27 @@ final class AttributeJson {
         return custom;
     }
 
+    /** Returns the values after an edit. The edit names only what changes, and null clears a value. */
+    static Map<String, Object> update(Map<String, Object> current, JsonNode edit, Map<String, AttributeDefinition> attributes) {
+        if (!edit.isObject()) throw new IllegalArgumentException("Attributes need a name for each value");
+        var changed = new HashMap<>(current);
+        var values = JSON.createObjectNode();
+        for (var entry : edit.properties()) {
+            if (!entry.getValue().isNull()) values.set(entry.getKey(), entry.getValue());
+            else if (attributes.containsKey(entry.getKey())) changed.remove(entry.getKey());
+            else throw new IllegalArgumentException("Undefined attribute " + entry.getKey());
+        }
+        changed.putAll(read(values, attributes));
+        return changed;
+    }
+
+    /** Keeps numbers to a size that every part of the application stores exactly. */
+    static BigDecimal number(BigDecimal value, String label) {
+        if (value.scale() > 6 || value.precision() > 15 || (long) value.precision() - value.scale() > 15)
+            throw new IllegalArgumentException(label + " needs a number with at most 15 digits, 6 of them after the point");
+        return value;
+    }
+
     private static Object read(JsonNode node, Type type, AttributeDefinition definition) {
         boolean matches = switch (type) {
             case BOOLEAN -> node.isBoolean();
@@ -53,7 +76,7 @@ final class AttributeJson {
         if (!matches) throw new IllegalArgumentException(definition.label() + " needs a value of type " + type.name().toLowerCase());
         return switch (type) {
             case BOOLEAN -> node.booleanValue();
-            case NUMBER -> node.decimalValue();
+            case NUMBER -> number(decimal(node, definition), definition.label());
             case STRING, ENUMERATION -> node.stringValue();
             case DATE -> date(node.stringValue(), definition);
             case LIST -> {
@@ -62,6 +85,15 @@ final class AttributeJson {
                 yield items;
             }
         };
+    }
+
+    /** A number that is too large for the parser arrives as infinity. */
+    private static BigDecimal decimal(JsonNode node, AttributeDefinition definition) {
+        try {
+            return node.decimalValue();
+        } catch (JacksonException e) {
+            throw new IllegalArgumentException(definition.label() + " needs a smaller number");
+        }
     }
 
     private static LocalDate date(String text, AttributeDefinition definition) {

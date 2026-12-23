@@ -128,7 +128,7 @@ class ApiTest {
 
     @Test
     void theInterfaceFollowsThePerson() throws Exception {
-        assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\",\"assign_roles\",\"bypass_rules\",\"edit_attributes\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
+        assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\",\"assign_roles\",\"bypass_rules\",\"define_facts\",\"edit_attributes\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
         assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[]", send("GET", simulation + "/permissions", "hana", null).body().toString());
@@ -604,7 +604,7 @@ class ApiTest {
         expectChange(400, "maya", person("nobody", "New", "sales", "{}"));
         expectChange(400, "maya", person(null, "New", "missing", "{}"));
         expectChange(400, "maya", person(null, "New", "sales", "{\"training_completed\":\"yes\"}"));
-        expectChange(400, "maya", person(null, "New", "sales", "{\"training_completed\":null}"));
+        expectChange(400, "maya", person("henry", "Henry", "sales", "{\"salary\":null}"));
         expectChange(400, "maya", person(null, "New", "sales", "{\"salary\":1}"));
         expectChange(400, "maya", person(null, "New", "sales", "[]"));
     }
@@ -700,7 +700,7 @@ class ApiTest {
         expectChange(204, "bob", role("remove_role", "omar", "manager", "department", "backend"));
         assertEquals(List.of("Maya joining Backend [\"Sally\"]*"), requests("sally"));
         expectChange(204, "maya", "{\"type\":\"save_person\",\"person\":\"sally\",\"name\":\"Sally\",\"departments\":[\"engineering\"],"
-                + "\"projects\":[\"banana\",\"hermes\"],\"attributes\":{}}");
+                + "\"projects\":[\"banana\",\"hermes\"],\"attributes\":{\"training_completed\":null}}");
         assertEquals(List.of("Maya joining Backend []"), requests("maya"));
         expectChange(403, "sally", answer("approve", "maya", null, "department", "backend"));
         // Bob adds her himself, which settles the request. Someone new can also wait, and removing them removes the request.
@@ -822,7 +822,11 @@ class ApiTest {
     @Test
     void recordingTrainingIsARightOfItsOwn() throws Exception {
         var trained = "{\"training_completed\":true}";
+        var cleared = "{\"training_completed\":null}";
+        // An edit that does not mention a record leaves it alone.
         expectChange(204, "maya", joins("maya", "[\"operations\"]", "[]").replace(trained, "{}"));
+        assertEquals("true", send("GET", simulation + "/profile", "maya", null).body().get("attributes").get(0).get("value").toString());
+        expectChange(204, "maya", joins("maya", "[\"operations\"]", "[]").replace(trained, cleared));
         // Her own rights need training too. Without a record she cannot restore it, so someone else has to.
         expectChange(403, "maya", joins("maya", "[\"operations\"]", "[]"));
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"training\",\"enabled\":false}");
@@ -836,7 +840,7 @@ class ApiTest {
         expectChange(403, "maya", person("henry", "Henry", "sales", trained));
         expectChange(403, "maya", person("henry", "Hank", "sales", trained));
         expectChange(403, "maya", person(null, "Zoë", "sales", trained));
-        expectChange(403, "maya", joins("maya", "[\"operations\"]", "[]").replace(trained, "{}"));
+        expectChange(403, "maya", joins("maya", "[\"operations\"]", "[]").replace(trained, cleared));
         expectChange(204, "maya", person("henry", "Hank", "sales", "{}"));
         expectChange(204, "maya", person(null, "Zoë", "sales", "{}"));
 
@@ -848,6 +852,118 @@ class ApiTest {
         expectChange(204, "hana", person("henry", "Hank", "sales", trained));
         for (var change : List.of(person("henry", "Henry", "sales", trained), person("henry", "Hank", "backend", trained), person("henry", "Hank", "backend", "{}"),
                 person(null, "Yan", "sales", trained), "{\"type\":\"remove_person\",\"person\":\"henry\"}")) expectChange(403, "hana", change);
+    }
+
+    private static String fact(String id, String label, String type, String options, String recorders) {
+        return "{\"type\":\"save_fact\"" + (id == null ? "" : ",\"fact\":\"" + id + "\"") + ",\"label\":\"" + label + "\",\"valueType\":\"" + type
+                + "\",\"options\":" + options + ",\"recorders\":" + recorders + "}";
+    }
+
+    private String factId(String label) throws Exception {
+        for (var e : send("GET", simulation + "/administration", "bob", null).body().get("attributes").properties())
+            if (e.getValue().get("label").stringValue().equals(label)) return e.getKey();
+        throw new AssertionError("No fact " + label);
+    }
+
+    /** Step 26. A new fact belongs to administrators and whoever they choose, and not to everyone who records training. */
+    @Test
+    void eachFactHasItsOwnRecorders() throws Exception {
+        var levels = "[\"Public Trust\",\"Secret\",\"Top Secret\"]";
+        var add = fact(null, "Security clearance", "ENUMERATION", levels, "[\"hana\"]");
+        for (var other : List.of("maya", "sally", "hana")) expectChange(403, other, add);
+        var gained = preview("bob", add).body().get("effects");
+        assertEquals("[\"record_fact:Security clearance\"]", gained.get(0).get("gained").toString());
+        assertEquals(List.of("Bob", "Hana"), List.of(gained.get(0).get("name").stringValue(), gained.get(1).get("name").stringValue()));
+        expectChange(204, "bob", add);
+        var id = factId("Security clearance");
+        var secret = "{\"" + id + "\":\"Secret\"}";
+
+        // Maya records training. She can neither record this nor see it, and what she saves leaves it alone.
+        var refused = preview("maya", person("henry", "Henry", "sales", secret));
+        assertEquals(403, refused.status());
+        assertEquals("maya may not record “Security clearance”", refused.body().get("message").stringValue());
+        expectChange(403, "maya", person("maya", "Maya", "operations", secret));
+        expectChange(403, "maya", person(null, "Zoë", "sales", secret));
+        expectChange(204, "hana", person("henry", "Henry", "sales", secret));
+        assertTrue(!send("GET", simulation + "/administration", "maya", null).body().toString().contains("ecre"));
+        expectChange(204, "maya", person("henry", "Hank", "sales", "{\"training_completed\":true}"));
+        assertTrue(send("GET", simulation + "/profile", "henry", null).body().get("attributes").toString().contains("\"Secret\""));
+        expectChange(403, "maya", person("henry", "Hank", "sales", "{\"" + id + "\":null}"));
+        // Hana records this for anyone, herself included, and no training and no names.
+        assertEquals("[\"edit_attributes\"]", send("GET", simulation + "/permissions", "hana", null).body().toString());
+        expectChange(403, "hana", person("henry", "Hank", "sales", "{\"training_completed\":false}"));
+        expectChange(403, "hana", person("henry", "Henry", "sales", secret));
+        expectChange(400, "hana", person("henry", "Hank", "sales", "{\"" + id + "\":\"Cosmic\"}"));
+
+        // A policy can use it at once. Nobody has a record yet, so it refuses Omar until Hana makes one.
+        var only = sentence(true, "\"type\":\"ATTRIBUTE\",\"id\":\"" + id + "\",\"values\":[\"Top Secret\",\"Secret\"]", "\"read\"", "\"type\":\"SENSITIVITY\",\"value\":\"restricted\"");
+        var shown = preview("bob", only).body();
+        assertEquals("Only people whose “Security clearance” is Secret or Top Secret can read restricted documents", shown.get("policy").get("name").stringValue());
+        assertEquals("the person’s “Security clearance” is one of Secret, Top Secret", shown.get("policy").get("condition").stringValue());
+        assertEquals("PERMIT", decision("omar", "omar", "read", "prototype"));
+        expectChange(204, "bob", only);
+        assertEquals("DENY", decision("omar", "omar", "read", "prototype"));
+        var omar = "{\"type\":\"save_person\",\"person\":\"omar\",\"name\":\"Omar\",\"departments\":[\"backend\"],\"projects\":[\"kiwi\"],\"attributes\":" + secret + "}";
+        expectChange(204, "hana", omar);
+        assertEquals("PERMIT", decision("omar", "omar", "read", "prototype"));
+
+        // The choices someone or some policy still uses cannot disappear. Others can, and the name is free to change.
+        expectChange(409, "bob", fact(id, "Clearance", "ENUMERATION", "[\"Public Trust\"]", "[]"));
+        expectChange(409, "bob", fact(id, "Clearance", "ENUMERATION", "[\"Secret\"]", "[]"));
+        expectChange(400, "bob", fact(id, "Clearance", "BOOLEAN", "[]", "[]"));
+        var changed = preview("bob", fact(id, "Clearance", "ENUMERATION", "[\"Secret\",\"Top Secret\"]", "[]")).body().get("effects");
+        assertEquals(1, changed.size());
+        assertEquals("[\"record_fact:Clearance\"]", changed.get(0).get("lost").toString());
+        expectChange(204, "bob", fact(id, "Clearance", "ENUMERATION", "[\"Secret\",\"Top Secret\"]", "[]"));
+        expectChange(403, "hana", omar.replace("Secret", "Top Secret"));
+        assertEquals(List.of("Stopped Hana from recording “Clearance” / Bob", "Changed the choices for “Clearance” to Secret, Top Secret / Bob",
+                "Renamed the fact “Security clearance” to “Clearance” / Bob"), history("learance").subList(0, 3).stream()
+                .sorted((a, b) -> Boolean.compare(b.startsWith("Stopped"), a.startsWith("Stopped"))).toList());
+
+        // An active policy keeps the fact. Once it is off, both go together, and nobody's access changes.
+        var remove = "{\"type\":\"remove_fact\",\"fact\":\"" + id + "\"}";
+        assertTrue(preview("bob", remove).body().get("message").stringValue().contains("Turn off “Only people whose"));
+        String policy = null;
+        for (var p : send("GET", simulation + "/administration", "bob", null).body().get("policies"))
+            if (p.get("text").get("name").stringValue().contains("clearance")) policy = p.get("id").stringValue();
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"" + policy + "\",\"enabled\":false}");
+        // Defining facts is not enough to remove a policy along with one.
+        expectChange(204, "bob", policy("sally-facts", """
+                {"name": "Sally defines facts", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "define_facts"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "sally"}}}"""));
+        expectChange(403, "sally", remove);
+        var removal = preview("bob", remove).body();
+        assertEquals("{\"records\":2,\"policies\":[\"Only people whose “Security clearance” is Secret or Top Secret can read restricted documents\"]}", removal.get("removal").toString());
+        assertEquals("[{\"employee\":\"bob\",\"name\":\"Bob\",\"document\":null,\"documentName\":null,\"gained\":[],\"lost\":[\"record_fact:Clearance\"]}]", removal.get("effects").toString());
+        expectChange(204, "bob", remove);
+        expectChange(400, "bob", remove);
+        assertTrue(!send("GET", simulation + "/profile", "omar", null).body().toString().contains("learance"));
+        assertEquals("Removed the fact “Clearance” and 2 records of it / Bob", history("Removed the fact").getFirst());
+        assertEquals(1, history("Removed the policy").size());
+        expectChange(204, "sally", fact(null, "Badge", "NUMBER", "[]", "[]"));
+        expectChange(403, "sally", person("henry", "Hank", "sales", "{\"" + factId("Badge") + "\":4}"));
+    }
+
+    @Test
+    void factsAreChecked() throws Exception {
+        for (var wrong : List.of(fact(null, " ", "BOOLEAN", "[]", "[]"), fact(null, "training COMPLETED", "BOOLEAN", "[]", "[]"), fact(null, "A", "ENUMERATION", "[]", "[]"),
+                fact(null, "A", "ENUMERATION", "[\"x\",\" x\"]", "[]"), fact(null, "A", "ENUMERATION", "[\"\"]", "[]"), fact(null, "A", "BOOLEAN", "[\"x\"]", "[]"),
+                fact(null, "A", "STRING", "[]", "[]"), fact(null, "A", "LIST", "[]", "[]"), fact(null, "A", "DATE", "[]", "[\"nobody\"]"), fact("nope", "A", "DATE", "[]", "[]"),
+                fact(null, "A", "DATE", "[null]", "[]"), "{\"type\":\"remove_fact\",\"fact\":\"nope\"}", "{\"type\":\"remove_fact\"}")) expectChange(400, "bob", wrong);
+        expectChange(204, "bob", fact(null, "Level", "NUMBER", "[]", "[]"));
+        expectChange(204, "bob", fact(null, "Expires", "DATE", "[]", "[]"));
+        var level = factId("Level");
+        var expires = factId("Expires");
+        for (var value : List.of("\"3\"", "true", "1e999999", "1234567890123456", "123456789012.3456", "0.0000001")) expectChange(400, "bob", person("henry", "Henry", "sales", "{\"" + level + "\":" + value + "}"));
+        for (var value : List.of("\"2027-02-30\"", "2027")) expectChange(400, "bob", person("henry", "Henry", "sales", "{\"" + expires + "\":" + value + "}"));
+        expectChange(204, "bob", person("henry", "Henry", "sales", "{\"" + level + "\":3.5,\"" + expires + "\":\"2027-01-31\"}"));
+        assertEquals("[\"2027-01-31\",3.5,null]", "[" + String.join(",", java.util.stream.StreamSupport.stream(send("GET", simulation + "/profile", "henry", null).body()
+                .get("attributes").spliterator(), false).map(a -> a.get("value").toString()).sorted().toList()) + "]");
+        for (var values : List.of("[]", "[\"x\"]", "[\"1\",\"2\"]", "[\"1e99\"]"))
+            expectChange(400, "bob", sentence(false, "\"type\":\"ATTRIBUTE\",\"id\":\"" + level + "\",\"values\":" + values, "\"read\"", "\"type\":\"ALL\""));
+        for (int i = 0; i < 17; i++) expectChange(204, "bob", fact(null, "Extra " + i, "BOOLEAN", "[]", "[]"));
+        expectChange(409, "bob", fact(null, "One more", "BOOLEAN", "[]", "[]"));
     }
 
     private static String sentence(boolean only, String who, String actions, String documents) {
@@ -929,7 +1045,7 @@ class ApiTest {
         assertEquals("backend", chart.get("projects").get("kiwi").get("department").stringValue());
         assertEquals("{\"id\":\"omar\",\"name\":\"Omar\",\"departments\":[\"backend\"],\"projects\":[\"kiwi\"],"
                 + "\"roles\":[{\"name\":\"Manager\",\"type\":\"DEPARTMENT\",\"scope\":\"backend\"}]}", chart.get("people").get(4).toString());
-        assertEquals("8 16", chart.get("documents") + " " + chart.get("policies"));
+        assertEquals("8 17", chart.get("documents") + " " + chart.get("policies"));
         for (var hidden : List.of("Forecast", "Budget", "raining")) assertTrue(!chart.toString().contains(hidden), hidden);
     }
 
@@ -975,8 +1091,8 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        // Seven other rights, each of the six roles, and new members of nine departments and projects.
-        assertEquals(22, promoted.get(0).get("gained").size());
+        // Eight other rights, each of the six roles, and new members of nine departments and projects.
+        assertEquals(23, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");

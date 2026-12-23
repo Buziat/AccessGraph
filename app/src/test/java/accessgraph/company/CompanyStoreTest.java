@@ -53,7 +53,7 @@ class CompanyStoreTest {
     void delete() {
         store.delete(first);
         store.delete(second);
-        for (var table : List.of("departments", "users", "role_assignments", "role_givers", "pending_requests", "exceptions", "exception_rules", "history", "resources", "resource_projects",
+        for (var table : List.of("departments", "users", "role_assignments", "role_givers", "fact_recorders", "pending_requests", "exceptions", "exception_rules", "history", "resources", "resource_projects",
                 "policies", "policy_attribute_dependencies")) {
             assertEquals(0, db.sql("SELECT count(*) FROM " + table + " WHERE simulation_id IN (:ids)")
                     .param("ids", List.of(first, second)).query(Integer.class).single());
@@ -216,7 +216,7 @@ class CompanyStoreTest {
         // Hana waits for two places, and Sally asked for one of them. Removing Sally removes her request.
         var waiting = expected.proposePerson("hana", new Employee("Hana", Set.of("hardware", "sales"), Set.of(), List.of(), Map.of()), "omar", SampleCompany.TODAY)
                 .proposePerson("hana", new Employee("Hana", Set.of("hardware"), Set.of("banana"), List.of(), Map.of()), "omar", SampleCompany.TODAY)
-                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of(), Set.of("lead", "hr"), Map.of()), "sally", SampleCompany.TODAY)
+                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of(), Set.of("lead", "hr"), Set.of(), Map.of()), "sally", SampleCompany.TODAY)
                 .proposeRole("hana", new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("kiwi")), "maya", SampleCompany.TODAY)
                 .proposeRole("hana", new RoleAssignment("hr", ScopeType.COMPANY, Optional.empty()), "maya", SampleCompany.TODAY);
         assertEquals(5, waiting.pending().size());
@@ -230,6 +230,51 @@ class CompanyStoreTest {
         assertEquals(waiting.removePerson("sally"), load(first));
         assertEquals(4, load(first).pending().size());
         assertEquals(sample, load(second));
+    }
+
+    /** Step 26. */
+    @Test
+    void factsAreSavedExactly() {
+        var level = new AttributeDefinition("Level", Type.ENUMERATION, Optional.empty(), List.of("basic", "advanced"));
+        var changed = sample.saveFact("level", level, Set.of("hana", "omar"));
+        store.saveFact(first, "level", level, Set.of("hana", "omar"));
+        assertEquals(changed, load(first));
+        var hana = changed.employees().get("hana");
+        var recorded = new Employee("Hana", hana.departments(), hana.projects(), hana.roles(), Map.of("level", "basic", "training_completed", true), Set.of(), hana.mayRecord(), Map.of());
+        changed = changed.savePerson("hana", recorded);
+        store.savePerson(first, "hana", recorded);
+        // Nobody recorded advanced, and no policy asks for it.
+        var renamed = new AttributeDefinition("Rank", Type.ENUMERATION, Optional.empty(), List.of("basic"));
+        changed = changed.saveFact("level", renamed, Set.of("hana"));
+        store.saveFact(first, "level", renamed, Set.of("hana"));
+        var budget = rule("budget");
+        var policy = new Rule("ranked", "Ranked", budget.kind(), true, budget.applies(), PolicyJson.read("""
+                {"type": "compare", "left": {"attribute": "user.custom.level"}, "operator": "equal", "right": {"value": "basic"}}"""));
+        changed = changed.savePolicy(policy);
+        store.savePolicy(first, policy);
+        // An exception past that policy survives it, and keeps the other rule it goes past.
+        changed = CompanyTest.except(changed, "sally", "hermes-budget");
+        assertEquals(Set.of("budget", "ranked"), changed.employees().get("sally").exceptions().get("hermes-budget"));
+        store.saveExceptions(first, "sally", changed.employees().get("sally").exceptions());
+        assertEquals(changed, load(first));
+        var id = UUID.randomUUID();
+        try {
+            store.create(id, changed);
+            assertEquals(changed, load(id));
+        } finally {
+            store.delete(id);
+        }
+
+        var active = changed;
+        assertThrows(IllegalStateException.class, () -> active.removeFact("level"));
+        var off = new Rule("ranked", "Ranked", budget.kind(), false, policy.applies(), policy.condition());
+        store.savePolicy(first, off);
+        store.removeFact(first, "level");
+        var removed = changed.savePolicy(off).removeFact("level");
+        assertEquals(removed, load(first));
+        assertEquals(sample, removed.endException("sally", "hermes-budget"));
+        assertEquals(sample, load(second));
+        databaseRejects("INSERT INTO fact_recorders VALUES (:s, 'hana', 'level')");
     }
 
     /** Step 25. What the database keeps must match what Java works out, or a reload would change someone's access. */

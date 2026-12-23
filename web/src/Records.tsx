@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Company, DocumentDetails, OwnerType, PersonDetails } from './api';
+import type { Company, DocumentDetails, Fact, OwnerType, PersonDetails } from './api';
 import { byName, type Propose } from './propose';
 
 type Props = { company: Company; propose: Propose };
@@ -11,11 +11,11 @@ type Props = { company: Company; propose: Propose };
 export const formKey = (id: string, records: Record<string, unknown>) =>
   id ? id + JSON.stringify(records[id]) : `new ${Object.keys(records).length}`;
 
-/** Recording training needs another right than the rest. Whatever this person may not change is shown and locked. */
-type PeopleProps = Props & { canEdit: boolean; canRecord: boolean };
+/** Each fact needs a right of its own. The ones this person may not record are left out. */
+type PeopleProps = Props & { canEdit: boolean };
 
 /** Adds, edits and removes people. Roles are separate because they need another right. */
-export function People({ company, propose, canEdit, canRecord }: PeopleProps) {
+export function People({ company, propose, canEdit }: PeopleProps) {
   const [chosen, setChosen] = useState('');
   // Someone who was just removed is no longer a valid choice.
   const fallback = canEdit ? '' : (byName(company.people)[0]?.[0] ?? '');
@@ -42,24 +42,22 @@ export function People({ company, propose, canEdit, canRecord }: PeopleProps) {
         company={company}
         propose={propose}
         canEdit={canEdit}
-        canRecord={canRecord}
       />
     </section>
   );
 }
 
-function PersonForm({ id, person, company, propose, canEdit, canRecord }: PeopleProps & { id: string; person?: PersonDetails }) {
+function PersonForm({ id, person, company, propose, canEdit }: PeopleProps & { id: string; person?: PersonDetails }) {
   const [name, setName] = useState(person?.name ?? '');
   const [departments, setDepartments] = useState(person?.departments ?? []);
   const [projects, setProjects] = useState(person?.projects ?? []);
-  // Attributes of other types are kept as they are. The company defines only yes-or-no attributes so far.
-  const [attributes, setAttributes] = useState(person?.attributes ?? {});
-  const flags = Object.entries(company.attributes ?? {}).filter(([, a]) => a.type === 'BOOLEAN');
-
-  function setFlag(key: string, value: string) {
-    const { [key]: _, ...others } = attributes;
-    setAttributes(value === '' ? others : { ...others, [key]: value === 'true' });
-  }
+  const facts = company.recordableFacts.flatMap((key) => {
+    const fact = company.attributes?.[key];
+    return fact ? [{ key, fact, saved: String(person?.attributes?.[key] ?? '') }] : [];
+  });
+  // Kept as text while typing. Empty means no record.
+  const [values, setValues] = useState(Object.fromEntries(facts.map((f) => [f.key, f.saved])));
+  const changed = facts.filter((f) => values[f.key] !== f.saved);
 
   return (
     <form
@@ -71,7 +69,7 @@ function PersonForm({ id, person, company, propose, canEdit, canRecord }: People
           name,
           departments,
           projects,
-          attributes,
+          attributes: Object.fromEntries(changed.map(({ key, fact }) => [key, parse(fact, values[key] ?? '')])),
         });
       }}
     >
@@ -81,14 +79,10 @@ function PersonForm({ id, person, company, propose, canEdit, canRecord }: People
       </label>
       <Choices title="Departments" options={byName(company.departments)} chosen={departments} onChange={setDepartments} disabled={!canEdit} />
       <Choices title="Projects" options={byName(company.projects)} chosen={projects} onChange={setProjects} disabled={!canEdit} />
-      {flags.map(([key, a]) => (
+      {facts.map(({ key, fact }) => (
         <label key={key}>
-          {a.label}
-          <select value={String(attributes[key] ?? '')} disabled={!canRecord} onChange={(e) => setFlag(key, e.target.value)}>
-            <option value="">No record</option>
-            <option value="true">Yes</option>
-            <option value="false">No</option>
-          </select>
+          {fact.label}
+          <Value fact={fact} value={values[key] ?? ''} onChange={(value) => setValues({ ...values, [key]: value })} />
         </label>
       ))}
       <div className="actions">
@@ -100,6 +94,37 @@ function PersonForm({ id, person, company, propose, canEdit, canRecord }: People
         <button>Preview</button>
       </div>
     </form>
+  );
+}
+
+/** An empty text clears the record. */
+export function parse(fact: Fact, text: string): unknown {
+  if (text === '') return null;
+  if (fact.type === 'BOOLEAN') return text === 'true';
+  return fact.type === 'NUMBER' ? Number(text) : text;
+}
+
+function Value({ fact, value, onChange }: { fact: Fact; value: string; onChange: (value: string) => void }) {
+  if (fact.type === 'NUMBER' || fact.type === 'DATE')
+    return (
+      <input
+        type={fact.type === 'DATE' ? 'date' : 'number'}
+        step={fact.type === 'NUMBER' ? 'any' : undefined}
+        placeholder="No record"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  const options = fact.type === 'BOOLEAN' ? [['true', 'Yes'], ['false', 'No']] : fact.options.map((o) => [o, o]);
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">No record</option>
+      {options.map(([id, text]) => (
+        <option key={id} value={id}>
+          {text}
+        </option>
+      ))}
+    </select>
   );
 }
 

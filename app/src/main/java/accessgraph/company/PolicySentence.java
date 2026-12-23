@@ -1,5 +1,6 @@
 package accessgraph.company;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +23,13 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
     /**
      * The id names the role, department, project or attribute. For a role, where says which assignments count: the ones
      * for the document's project, the ones for the department that owns it or one above, or the ones for the whole company.
+     * For an attribute, the values depend on its type: the choices that count, or the lowest number. A yes-or-no record
+     * has to be yes and a date has to be today or later, so those have no values.
      */
-    public record Who(WhoType type, String id, ScopeType where) {}
+    public record Who(WhoType type, String id, ScopeType where, List<String> values) {
+        public Who { values = values == null ? List.of() : List.copyOf(values); }
+        public Who(WhoType type, String id, ScopeType where) { this(type, id, where, List.of()); }
+    }
     public record Documents(DocumentsType type, String value) {}
 
     private static final Map<String, String> VERBS = Map.of(Company.DISCOVER, "see", "read", "read", "approve", "approve");
@@ -56,10 +62,10 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
             case DOCUMENT -> applies.add(equal("resource.id", documents.value()));
         }
         return new Rule(id, words(company), only ? Kind.REQUIREMENT : Kind.GRANT, true,
-                applies.size() == 1 ? applies.getFirst() : new And(applies), condition());
+                applies.size() == 1 ? applies.getFirst() : new And(applies), condition(company));
     }
 
-    private Expression condition() {
+    private Expression condition(Company company) {
         return switch (who.type()) {
             case EVERYONE -> new HasItems(new Literal(List.of(true)));
             case ROLE -> switch (who.where()) {
@@ -74,8 +80,35 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
             case DOCUMENT_DEPARTMENT -> new And(List.of(equal("resource.owner_type", "department"),
                     new Compare(new Attribute("resource.owner"), IN, new Attribute("user.departments"))));
             case DOCUMENT_PROJECT -> new AnyItem(new Attribute("user.projects"), new Compare(new Item(), IN, new Attribute("resource.projects")));
-            case ATTRIBUTE -> new Compare(new Attribute(PolicyCheck.CUSTOM + who.id()), EQUAL, new Literal(true));
+            case ATTRIBUTE -> {
+                var value = new Attribute(PolicyCheck.CUSTOM + who.id());
+                yield switch (company.attributes().get(who.id()).type()) {
+                    case BOOLEAN -> new Compare(value, EQUAL, new Literal(true));
+                    case ENUMERATION -> new Compare(value, IN, new Literal(choices(company)));
+                    case NUMBER -> new Compare(value, GREATER_OR_EQUAL, new Literal(lowest(company)));
+                    case DATE -> new Compare(value, GREATER_OR_EQUAL, new Attribute("request.date"));
+                    case STRING, LIST -> throw new IllegalArgumentException("A sentence cannot use this kind of fact");
+                };
+            }
         };
+    }
+
+    /** In the order of the definition, so the same choices always make the same policy. */
+    private List<String> choices(Company company) {
+        var fact = company.attributes().get(who.id());
+        if (who.values().isEmpty()) throw new IllegalArgumentException("Choose at least one value for “" + fact.label() + "”");
+        for (var value : who.values()) if (!fact.options().contains(value)) throw new IllegalArgumentException("“" + fact.label() + "” has no choice " + value);
+        return fact.options().stream().filter(who.values()::contains).toList();
+    }
+
+    private BigDecimal lowest(Company company) {
+        var label = company.attributes().get(who.id()).label();
+        try {
+            if (who.values().size() == 1) return AttributeJson.number(new BigDecimal(who.values().getFirst()), "“" + label + "”");
+        } catch (NumberFormatException e) {
+            // Falls through to the same message as a missing number.
+        }
+        throw new IllegalArgumentException("Fill in the lowest number for “" + label + "”");
     }
 
     /** Someone approves on behalf of one project. A lead of Banana must not approve a shared document for Hermes. */
@@ -112,8 +145,15 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
             case ATTRIBUTE -> {
                 var attribute = company.attributes().get(who.id());
                 name(attribute == null ? null : attribute.label(), who.id());
-                if (attribute.type() != AttributeDefinition.Type.BOOLEAN) throw new IllegalArgumentException(attribute.label() + " is not a yes-or-no record");
-                yield "people with “" + attribute.label() + "” on record";
+                boolean hasValues = attribute.type() == AttributeDefinition.Type.ENUMERATION || attribute.type() == AttributeDefinition.Type.NUMBER;
+                if (!hasValues && !who.values().isEmpty()) throw new IllegalArgumentException("“" + attribute.label() + "” takes no value here");
+                yield switch (attribute.type()) {
+                    case BOOLEAN -> "people with “" + attribute.label() + "” on record";
+                    case ENUMERATION -> "people whose “" + attribute.label() + "” is " + String.join(" or ", choices(company));
+                    case NUMBER -> "people whose “" + attribute.label() + "” is at least " + lowest(company).toPlainString();
+                    case DATE -> "people whose “" + attribute.label() + "” is today or later";
+                    case STRING, LIST -> throw new IllegalArgumentException("A sentence cannot use this kind of fact");
+                };
             }
         };
         var which = switch (documents.type()) {

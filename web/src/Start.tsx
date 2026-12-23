@@ -3,7 +3,7 @@ import * as api from './api';
 import type { Chart, ChartPerson } from './api';
 import { byName } from './propose';
 
-export type Section = 'Requests' | 'People' | 'Roles' | 'Departments' | 'Documents' | 'Policies';
+export type Section = 'Requests' | 'People' | 'Facts' | 'Roles' | 'Departments' | 'Documents' | 'Policies';
 /** Where to go from the opening screen, and as whom. */
 export type Go = (person: string, to?: { document?: string; section?: Section }) => void;
 
@@ -66,7 +66,7 @@ export function Start({ simulation, loaded, onGo }: Props) {
         <h2>How a company decides who can see what</h2>
         <p>
           AccessGraph is a working model of a company’s access control. A person’s departments, projects, roles and
-          training decide what they can open, through policies that an administrator can read and change.
+          records such as training decide what they can open, through policies that an administrator can read and change.
         </p>
         <p className="detail">
           The company is fictional, and this copy of it is yours. Change anything. Nobody else is affected.

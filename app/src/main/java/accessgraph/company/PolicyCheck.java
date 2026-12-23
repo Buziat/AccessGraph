@@ -64,6 +64,9 @@ final class PolicyCheck {
             entry("request.project", TEXT),
             // The people who may give out the role being assigned.
             entry("request.role_givers", Shape.listOf(TEXT)),
+            // The fact being recorded, and the people chosen to record it.
+            entry("request.fact", TEXT),
+            entry("request.recorders", Shape.listOf(TEXT)),
             // For approvals, the nearest people in charge and everyone in charge above them.
             entry("request.in_charge", Shape.listOf(TEXT)),
             entry("request.higher_up", Shape.listOf(TEXT)),

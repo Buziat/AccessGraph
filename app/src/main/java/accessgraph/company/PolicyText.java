@@ -28,8 +28,9 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
             entry("resource.department_paths", "the departments that own the document or run its projects, and those above them"),
             entry("request.action", "the action"), entry("request.project", "the project acted for"),
             entry("request.role_givers", "the people who may give out this role"),
+            entry("request.fact", "the fact being recorded"), entry("request.recorders", "the people chosen to record this fact"),
             entry("request.in_charge", "the nearest people in charge"), entry("request.higher_up", "the people in charge further up"),
-            entry("request.date", "the date"));
+            entry("request.date", "today’s date"));
     private static final Map<String, String> FIELDS = Map.of("role", "the role", "scope_type", "the role’s scope type", "scope", "the role’s scope");
 
     /**
@@ -133,8 +134,9 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
             };
             return switch (about) {
                 case "item.role" -> named(company.roles().get(id), id);
-                case "user.id", "request.role_givers", "request.in_charge", "request.higher_up" ->
+                case "user.id", "request.role_givers", "request.recorders", "request.in_charge", "request.higher_up" ->
                         named(Optional.ofNullable(company.employees().get(id)).map(Employee::name).orElse(null), id);
+                case "request.fact" -> named(Optional.ofNullable(company.attributes().get(id)).map(a -> "“" + a.label() + "”").orElse(null), id);
                 case "user.departments", "resource.owner_departments", "resource.departments", "resource.department_paths" ->
                         named(Optional.ofNullable(company.departments().get(id)).map(Department::name).orElse(null), id);
                 case "user.projects", "resource.projects", "request.project" ->

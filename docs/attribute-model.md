@@ -46,6 +46,8 @@ An employee may exist without a recorded certification. A policy can still requi
 
 ## Controlled changes and deletion
 
+Step 26 built a smaller version of this plan. A fact's type cannot change. Removing a fact is refused while an active policy uses it, and discards its records after a preview. There are no bulk mappings or replacement fields. [Section 15](authorization.md#15-each-fact-has-its-own-recorders) describes the behavior. The rest of this section is the original plan.
+
 Type changes and deletions start with a dependency review. The administrator chooses what to do with each affected value and policy reference. No automatic conversion or silent cascade.
 
 1. Preview affected employee records, including distinct values and counts. List each affected policy, its status and every condition that references the field, including nested groups. Include disabled policies. Scope the preview to the current simulation.

@@ -9,7 +9,7 @@ const VERBS: Record<string, string> = {
   approve: 'approve',
   edit_documents: 'manage documents',
   edit_organization: 'change departments',
-  edit_attributes: 'record training',
+  define_facts: 'define facts about people',
   edit_people: 'manage people',
   edit_policies: 'edit policies',
   bypass_rules: 'let exceptions past required rules',
@@ -38,6 +38,7 @@ export function list(words: string[], last: string): string {
 
 /** The server lists each role and each place as an action of its own. */
 const GIVE_ROLE = 'assign_role:';
+const RECORD = 'record_fact:';
 const APPROVE = 'approve_members:';
 const ANSWER = 'approve_access:';
 
@@ -56,6 +57,8 @@ export function sentences(start: string, last: string, actions: string[], subjec
   const places = named(actions, APPROVE);
   const found = words.length > 0 ? [`${start} ${list(words, last)}${subject}`] : [];
   if (roles.length > 0) found.push(`${start} give out the ${roles.length === 1 ? 'role' : 'roles'} ${list(roles, last)}`);
+  const facts = named(actions, RECORD);
+  if (facts.length > 0) found.push(`${start} record ${list(facts.map((f) => `“${f}”`), last)}`);
   if (places.length > 0) found.push(`${start} approve new members of ${list(places, last)}`);
   const documents = named(actions, ANSWER);
   if (documents.length > 0) found.push(`${start} answer requests to read ${list(documents, last)}`);

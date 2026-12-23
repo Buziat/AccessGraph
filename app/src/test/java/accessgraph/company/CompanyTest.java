@@ -161,8 +161,8 @@ class CompanyTest {
         check(PERMIT, changed, read);
         // It stays when she leaves the project, and stops helping when she loses her training, which nobody waived.
         var sally = changed.employees().get("sally");
-        check(PERMIT, with(changed, "sally", new Employee("Sally", Set.of(), Set.of(), List.of(), sally.custom(), Set.of(), sally.exceptions())), read);
-        check(DENY, with(changed, "sally", new Employee("Sally", Set.of(), Set.of(), List.of(), Map.of(), Set.of(), sally.exceptions())), read);
+        check(PERMIT, with(changed, "sally", new Employee("Sally", Set.of(), Set.of(), List.of(), sally.custom(), Set.of(), Set.of(), sally.exceptions())), read);
+        check(DENY, with(changed, "sally", new Employee("Sally", Set.of(), Set.of(), List.of(), Map.of(), Set.of(), Set.of(), sally.exceptions())), read);
 
         // A later rule still counts, until someone approves that too.
         var budget = company.rules().stream().filter(r -> r.id().equals("budget")).findFirst().orElseThrow();

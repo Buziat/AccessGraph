@@ -35,6 +35,7 @@ public final class History {
             if (!now.equals(before.departments().get(id))) other(entries, "Moved " + now.name()
                     + now.parent().map(p -> " under " + after.departments().get(p).name()).orElse(" to the top level"));
         }
+        for (var id : ids(before.attributes(), after.attributes())) fact(entries, id, before, after);
         for (var id : ids(before.employees(), after.employees())) person(entries, id, before, after);
         requests(entries, before, after, ownRequest);
         for (var id : ids(before.resources(), after.resources())) document(entries, before.resources().get(id), after.resources().get(id));
@@ -44,7 +45,21 @@ public final class History {
             boolean onlySwitched = old.isPresent() && old.get().equals(new Rule(rule.id(), rule.name(), rule.kind(), !rule.enabled(), rule.applies(), rule.condition()));
             other(entries, (old.isEmpty() ? "Added" : onlySwitched ? rule.enabled() ? "Turned on" : "Turned off" : "Changed") + " the policy “" + rule.name() + "”");
         }
+        for (var rule : before.rules()) if (after.rules().stream().noneMatch(r -> r.id().equals(rule.id()))) other(entries, "Removed the policy “" + rule.name() + "”");
         return entries;
+    }
+
+    private static void fact(List<Entry> entries, String id, Company before, Company after) {
+        var old = before.attributes().get(id);
+        var now = after.attributes().get(id);
+        if (old == null) other(entries, "Added the fact “" + now.label() + "”" + (now.options().isEmpty() ? "" : ", one of " + String.join(", ", now.options())));
+        else if (now == null) {
+            long records = before.employees().values().stream().filter(p -> p.custom().containsKey(id)).count();
+            other(entries, "Removed the fact “" + old.label() + "” and " + records + (records == 1 ? " record" : " records") + " of it");
+        } else {
+            if (!old.label().equals(now.label())) other(entries, "Renamed the fact “" + old.label() + "” to “" + now.label() + "”");
+            if (!old.options().equals(now.options())) other(entries, "Changed the choices for “" + now.label() + "” to " + String.join(", ", now.options()));
+        }
     }
 
     private static void person(List<Entry> entries, String id, Company before, Company after) {
@@ -64,8 +79,11 @@ public final class History {
         for (var key : ids(old.custom(), now.custom())) {
             var from = old.custom().get(key);
             var to = now.custom().get(key);
-            if (!Objects.equals(from, to)) other(entries, "Changed “" + after.attributes().get(key).label() + "” for " + now.name() + " from " + value(from) + " to " + value(to));
+            // Removing a fact removes every record of it, and has an entry of its own.
+            if (after.attributes().containsKey(key) && !Objects.equals(from, to)) other(entries, "Changed “" + after.attributes().get(key).label() + "” for " + now.name() + " from " + value(from) + " to " + value(to));
         }
+        for (var key : after.attributes().keySet().stream().sorted().toList()) if (old.mayRecord().contains(key) != now.mayRecord().contains(key))
+            other(entries, (now.mayRecord().contains(key) ? "Let " + now.name() + " record" : "Stopped " + now.name() + " from recording") + " “" + after.attributes().get(key).label() + "”");
         for (var role : now.roles()) if (!old.roles().contains(role))
             entries.add(new Entry(Kind.ROLE_GIVEN, "Made " + now.name() + " " + after.nameOf(role), Optional.of(id), Optional.of(role)));
         for (var role : old.roles()) if (!now.roles().contains(role))

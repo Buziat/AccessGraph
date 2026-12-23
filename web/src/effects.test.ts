@@ -39,10 +39,10 @@ test('effects read as sentences', () => {
 });
 
 test('a partial preview never claims that nothing changes', () => {
-  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], partial: false, token: '' })).toBe('Nobody’s access changes today.');
-  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' })).toBe('Nobody’s access changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
   const effects = [effect('a', 'Alex', 'Plan', ['read'], []), effect('a', 'Alex', 'Budget', ['read'], [])];
-  expect(summary({ effects, waiting: [], policy: null, blocked: [], bypassed: [], partial: false, token: '' })).toBe('This changes access for 1 person.');
+  expect(summary({ effects, waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' })).toBe('This changes access for 1 person.');
 });
 
 test('people with the same name stay separate, and a mixed effect shows both sides', () => {
@@ -63,15 +63,16 @@ test('rights read as sentences without a start', () => {
     'give out the role Lead',
     'approve new members of Backend and Kiwi',
   ]);
-  expect(sentences('Can now', 'and', ['bypass_rules', 'approve_access:Notes'])).toEqual([
+  expect(sentences('Can now', 'and', ['bypass_rules', 'record_fact:Clearance', 'record_fact:Training', 'approve_access:Notes'])).toEqual([
     'Can now let exceptions past required rules',
+    'Can now record “Clearance” and “Training”',
     'Can now answer requests to read Notes',
   ]);
 });
 
 test('a policy that changes nothing says why', () => {
   const policy = { name: 'P', kind: 'GRANT' as const, applies: '', condition: '' };
-  const preview: Preview = { effects: [], waiting: [], policy, blocked: [], bypassed: [], partial: false, token: '' };
+  const preview: Preview = { effects: [], waiting: [], policy, blocked: [], bypassed: [], removal: null, partial: false, token: '' };
   const turn = (enabled: boolean): Change => ({ type: 'enable_policy', policy: 'p', enabled });
   expect(withoutEffect(preview, turn(true))).toContain('already has this access');
   expect(withoutEffect({ ...preview, policy: { ...policy, kind: 'REQUIREMENT' } }, turn(true))).toContain('already meets it');

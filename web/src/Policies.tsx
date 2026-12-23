@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Company, PolicyText, ScopeType, Which, Who } from './api';
 import { byName, type Propose } from './propose';
+import { Choices } from './Records';
 
 type Props = { company: Company; propose: Propose };
 
@@ -67,10 +68,11 @@ export function Logic({ policy }: { policy: PolicyText }) {
 const SENTENCES = [
   { text: 'People with a role can …', only: false, who: 'role' },
   { text: 'Members of … can …', only: false, who: 'members' },
+  { text: 'People with a record of … can …', only: false, who: 'record' },
   { text: 'Everyone can …', only: false, who: 'everyone' },
   { text: 'Only people with a role can …', only: true, who: 'role' },
   { text: 'Only members of … can …', only: true, who: 'members' },
-  { text: 'Only people with a completed record can …', only: true, who: 'record' },
+  { text: 'Only people with a record of … can …', only: true, who: 'record' },
 ] as const;
 
 const PLACES: [ScopeType, string][] = [
@@ -101,14 +103,16 @@ const split = (value: string): [string, string | undefined] => {
 /** Builds a sentence from choices. Nothing is typed, so nothing can be misspelled. */
 function Writer({ company, propose }: Props) {
   const roles = named(company.roles);
-  const records = named(
-    Object.fromEntries(Object.entries(company.attributes ?? {}).filter(([, a]) => a.type === 'BOOLEAN').map(([id, a]) => [id, a.label])),
-  );
+  const facts = company.attributes ?? {};
+  const records = named(Object.fromEntries(Object.entries(facts).map(([id, a]) => [id, a.label])));
   const [pattern, setPattern] = useState(0);
   const [role, setRole] = useState((roles.find(([id]) => id === 'lead') ?? roles[0])?.[0] ?? '');
   const [where, setWhere] = useState<ScopeType>('PROJECT');
   const [members, setMembers] = useState('DOCUMENT_PROJECT');
   const [record, setRecord] = useState(records[0]?.[0] ?? '');
+  const [choices, setChoices] = useState<string[]>([]);
+  const [lowest, setLowest] = useState('');
+  const fact = facts[record];
   const [actions, setActions] = useState<string[]>(['read']);
   const [which, setWhich] = useState('ALL');
   const sentence = SENTENCES[pattern] ?? SENTENCES[0];
@@ -116,7 +120,7 @@ function Writer({ company, propose }: Props) {
   function who(): Who {
     if (sentence.who === 'everyone') return { type: 'EVERYONE' };
     if (sentence.who === 'role') return { type: 'ROLE', id: role, where };
-    if (sentence.who === 'record') return { type: 'ATTRIBUTE', id: record };
+    if (sentence.who === 'record') return { type: 'ATTRIBUTE', id: record, values: fact?.type === 'ENUMERATION' ? choices : fact?.type === 'NUMBER' ? [lowest] : [] };
     const [type, id] = split(members);
     return { type: type as Who['type'], id };
   }
@@ -174,9 +178,26 @@ function Writer({ company, propose }: Props) {
       {sentence.who === 'record' && (
         <label>
           Record
-          <select value={record} onChange={(e) => setRecord(e.target.value)}>
+          <select
+            value={record}
+            onChange={(e) => {
+              setRecord(e.target.value);
+              setChoices([]);
+            }}
+          >
             {options(records)}
           </select>
+        </label>
+      )}
+      {sentence.who === 'record' && fact?.type === 'BOOLEAN' && <p className="detail">Counts when it is “Yes”.</p>}
+      {sentence.who === 'record' && fact?.type === 'DATE' && <p className="detail">Counts until that day has passed.</p>}
+      {sentence.who === 'record' && fact?.type === 'ENUMERATION' && (
+        <Choices title="Counts when it is" options={fact.options.map((o) => [o, { name: o }])} chosen={choices} onChange={setChoices} />
+      )}
+      {sentence.who === 'record' && fact?.type === 'NUMBER' && (
+        <label>
+          At least
+          <input type="number" step="any" required value={lowest} onChange={(e) => setLowest(e.target.value)} />
         </label>
       )}
       <fieldset>
@@ -201,7 +222,7 @@ function Writer({ company, propose }: Props) {
           <optgroup label="One document">{options(named(company.documentNames ?? {}), 'DOCUMENT:')}</optgroup>
         </select>
       </label>
-      <button disabled={actions.length === 0}>Preview</button>
+      <button disabled={actions.length === 0 || (sentence.who === 'record' && fact?.type === 'ENUMERATION' && choices.length === 0)}>Preview</button>
     </form>
   );
 }

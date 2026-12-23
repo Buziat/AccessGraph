@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +33,7 @@ public class CompanyService {
     }
 
     /** Limits for a public demonstration on a small free server. A visitor who explores by hand will not reach them. */
-    static final int MAX_SIMULATIONS = 500, MAX_PEOPLE = 40, MAX_DOCUMENTS = 60, MAX_POLICIES = 60, MAX_HISTORY = 1000;
+    static final int MAX_SIMULATIONS = 500, MAX_PEOPLE = 40, MAX_DOCUMENTS = 60, MAX_POLICIES = 60, MAX_FACTS = 20, MAX_HISTORY = 1000;
 
     private final CompanyStore store;
 
@@ -91,6 +92,11 @@ public class CompanyService {
             case Change.RequestAccess ask -> store.savePending(simulation, after.pending());
             case Change.EndException end -> store.saveExceptions(simulation, end.employee(), after.employees().get(end.employee()).exceptions());
             case Change.Decline decline -> store.savePending(simulation, after.pending());
+            case Change.SaveFact save -> {
+                var id = added(save.fact(), company.attributes(), after.attributes());
+                store.saveFact(simulation, id, after.attributes().get(id), Set.copyOf(save.recorders()));
+            }
+            case Change.RemoveFact remove -> store.removeFact(simulation, remove.fact());
             case Change.RemovePerson remove -> store.removePerson(simulation, remove.person());
             case Change.SaveDocument save -> {
                 var id = added(save.document(), company.resources(), after.resources());
@@ -146,6 +152,14 @@ public class CompanyService {
         for (var role : assigned) require(company, actor, change.action(), Optional.of(role), Optional.empty());
         if (assigned.isEmpty() && !takesBack)
             for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask());
+        for (var fact : change.recordedFacts(company)) {
+            var result = company.decide(Request.record(actor, fact, today), Mode.EXPLAIN);
+            if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, "record “" + company.attributes().get(fact).label() + "”", result);
+        }
+        if (change instanceof Change.RemoveFact(var fact)) {
+            var active = company.rulesUsing(fact).stream().filter(Rule::enabled).map(r -> "“" + company.nameFor(r, actor, today) + "”").toList();
+            if (!active.isEmpty()) throw new IllegalStateException("Turn off " + String.join(" and ", active) + " first. " + (active.size() == 1 ? "It uses" : "They use") + " this fact");
+        }
         if (change instanceof Change.EndException(var holder, var document) && !holder.equals(actor))
             require(company, actor, Company.APPROVE_ACCESS, Optional.empty(), Optional.of(new Reading(holder, document)));
         // The policies above say who is in charge. What stands in the way decides whether that is enough.
@@ -165,6 +179,7 @@ public class CompanyService {
         limit("people", MAX_PEOPLE, company.employees().size(), after.employees().size());
         limit("documents", MAX_DOCUMENTS, company.resources().size(), after.resources().size());
         limit("policies", MAX_POLICIES, company.rules().size(), after.rules().size());
+        limit("facts", MAX_FACTS, company.attributes().size(), after.attributes().size());
         if (!after.hasAdministrator()) throw new IllegalStateException("The company needs at least one administrator");
         return Preview.of(change, company, after, actor, today);
     }

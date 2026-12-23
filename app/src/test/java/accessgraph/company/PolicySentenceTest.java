@@ -1,5 +1,7 @@
 package accessgraph.company;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -12,6 +14,7 @@ import accessgraph.AuthorizationEngine.Decision;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.Expression.*;
+import accessgraph.company.AttributeDefinition.Type;
 import accessgraph.company.Company.*;
 import accessgraph.company.PolicySentence.*;
 import static accessgraph.company.SampleCompany.TODAY;
@@ -30,11 +33,23 @@ class PolicySentenceTest {
         var documents = new HashMap<>(base.resources());
         documents.put("shared", new Resource("Shared Plan", "plan", "restricted", OwnerType.PROJECT, "banana", Set.of("banana", "hermes")));
         documents.put("notes", new Resource("Notes", "report", "public", OwnerType.EMPLOYEE, "hana", Set.of("kiwi")));
+        var facts = new HashMap<>(base.attributes());
+        facts.put("clearance", new AttributeDefinition("Clearance", Type.ENUMERATION, Optional.empty(), List.of("low", "middle", "high")));
+        facts.put("level", AttributeDefinition.of("Level", Type.NUMBER));
+        facts.put("expires", AttributeDefinition.of("Expires", Type.DATE));
         var people = new HashMap<>(base.employees());
+        var records = List.<Map<String, Object>>of(Map.of("clearance", "low", "level", new BigDecimal("3"), "expires", TODAY),
+                Map.of("clearance", "middle", "level", new BigDecimal("3.5"), "expires", TODAY.plusDays(1)),
+                Map.of("clearance", "high", "level", new BigDecimal("-1"), "expires", TODAY.minusDays(1), "training_completed", true));
+        var ids = List.of("sally", "omar", "hana");
+        for (int i = 0; i < 3; i++) {
+            var p = people.get(ids.get(i));
+            people.put(ids.get(i), new Employee(p.name(), p.departments(), p.projects(), p.roles(), records.get(i)));
+        }
         people.put("lee", new Employee("Lee", Set.of("software", "sales"), Set.of("kiwi"), List.of(
                 new RoleAssignment("lead", ScopeType.COMPANY, Optional.empty()), new RoleAssignment("manager", ScopeType.PROJECT, Optional.of("hermes")),
                 new RoleAssignment("lead", ScopeType.DEPARTMENT, Optional.of("software"))), Map.of("training_completed", false)));
-        return new Company(base.departments(), base.projects(), base.roles(), base.attributes(), people, documents, base.rules());
+        return new Company(base.departments(), base.projects(), base.roles(), facts, people, documents, base.rules());
     }
 
     private static Company with(Company base, List<Rule> rules) {
@@ -48,6 +63,9 @@ class PolicySentenceTest {
         for (var id : company.departments().keySet()) all.add(new Who(WhoType.DEPARTMENT, id, null));
         for (var id : company.projects().keySet()) all.add(new Who(WhoType.PROJECT, id, null));
         all.add(new Who(WhoType.ATTRIBUTE, "training_completed", null));
+        all.add(new Who(WhoType.ATTRIBUTE, "expires", null));
+        for (var least : List.of("3", "3.25")) all.add(new Who(WhoType.ATTRIBUTE, "level", null, List.of(least)));
+        for (var choices : List.of(List.of("low"), List.of("high", "low"), List.of("low", "middle", "high"))) all.add(new Who(WhoType.ATTRIBUTE, "clearance", null, choices));
         return all;
     }
 
@@ -87,7 +105,13 @@ class PolicySentenceTest {
             case PROJECT -> person.projects().contains(who.id());
             case DOCUMENT_DEPARTMENT -> department && person.departments().stream().anyMatch(d -> within(company, d, document.owner()));
             case DOCUMENT_PROJECT -> person.projects().stream().anyMatch(document.projects()::contains);
-            case ATTRIBUTE -> Boolean.TRUE.equals(person.custom().get(who.id()));
+            case ATTRIBUTE -> switch (person.custom().get(who.id())) {
+                case null -> false;
+                case Boolean yes -> yes;
+                case BigDecimal number -> number.doubleValue() >= Double.parseDouble(who.values().getFirst());
+                case LocalDate day -> !day.isBefore(TODAY);
+                case Object choice -> who.values().contains(choice);
+            };
         };
     }
 
@@ -129,7 +153,7 @@ class PolicySentenceTest {
             assertTrue(!(text + rule.name()).matches("(?s).*(null|does not exist|user\\.|resource\\.|request\\.).*"), text::toString);
             return permitted;
         }).toList();
-        assertEquals((3 + 18 + 6 + 3 + 1) * (1 + 5 + 3 + 10) * 7 * 2 - 19 * 7, results.size());
+        assertEquals((3 + 18 + 6 + 3 + 7) * (1 + 5 + 3 + 10) * 7 * 2 - 19 * 7, results.size());
         assertTrue(results.stream().distinct().count() > 50);
     }
 

@@ -95,7 +95,11 @@ public final class SampleCompany {
                 role("lead", "project", EQUAL, new Attribute("request.project"))),
             new Rule("hr-people", "Human Resources manages people", Kind.GRANT, true, action("edit_people"), humanResources),
             // Step 21. Whoever has this right can use it for everyone, including themselves.
-            new Rule("hr-attributes", "Human Resources records training", Kind.GRANT, true, action(Company.EDIT_ATTRIBUTES), humanResources),
+            new Rule("hr-attributes", "Human Resources records training", Kind.GRANT, true, new And(List.of(action(Company.EDIT_ATTRIBUTES),
+                new Compare(new Attribute("request.fact"), EQUAL, new Literal("training_completed")))), humanResources),
+            // Step 26. Every other fact starts with administrators, who choose who else records it.
+            new Rule("fact-recorders", "People record the facts they were chosen for", Kind.GRANT, true, action(Company.EDIT_ATTRIBUTES),
+                new Compare(new Attribute("user.id"), IN, new Attribute("request.recorders"))),
             // Steps 18 and 20. Nobody but administrators starts with this right. Whoever has it can pass it on.
             new Rule("role-givers", "People give out the roles they were trusted with", Kind.GRANT, true, action(Company.ASSIGN_ROLES),
                 new Compare(new Attribute("user.id"), IN, new Attribute("request.role_givers"))),

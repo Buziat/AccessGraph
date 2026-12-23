@@ -38,10 +38,16 @@ export type PersonDetails = {
   roles: RoleAssignment[] | null;
   /** The roles this person may give out. */
   mayGive: string[] | null;
+  /** The facts this person was chosen to record. */
+  mayRecord: string[] | null;
   departments: string[] | null;
   projects: string[] | null;
+  /** Only the ones that the viewer may record. */
   attributes: Record<string, unknown> | null;
 };
+/** Something the company records about people. The options are the choices of an enumeration. */
+export type FactType = 'BOOLEAN' | 'ENUMERATION' | 'NUMBER' | 'DATE';
+export type Fact = { label: string; type: FactType; options: string[] };
 export type DocumentDetails = {
   name: string;
   type: string;
@@ -100,7 +106,7 @@ export type Company = {
   projects: Record<string, { name: string; department: string | null }>;
   roles: Record<string, string>;
   people: Record<string, PersonDetails>;
-  attributes: Record<string, { label: string; type: string }> | null;
+  attributes: Record<string, Fact> | null;
   documents: Record<string, DocumentDetails> | null;
   documentTypes: string[];
   sensitivities: string[];
@@ -109,6 +115,8 @@ export type Company = {
   documentNames: Record<string, string> | null;
   /** The roles this person may give out. */
   assignableRoles: string[];
+  /** The facts this person may record. */
+  recordableFacts: string[];
   /** The requests this person can answer or made themselves. */
   requests: PendingRequest[];
   /** The exceptions this person can end. */
@@ -120,6 +128,8 @@ export type Who = {
   type: 'EVERYONE' | 'ROLE' | 'DEPARTMENT' | 'PROJECT' | 'DOCUMENT_DEPARTMENT' | 'DOCUMENT_PROJECT' | 'ATTRIBUTE';
   id?: string;
   where?: ScopeType;
+  /** For a fact, the choices that count or the lowest number. */
+  values?: string[];
 };
 export type Which = { type: 'ALL' | 'TYPE' | 'SENSITIVITY' | 'DOCUMENT'; value?: string };
 export type Change =
@@ -134,8 +144,11 @@ export type Change =
       name: string;
       departments: string[];
       projects: string[];
+      /** Only what changes. Null clears a record. */
       attributes: Record<string, unknown>;
     }
+  | { type: 'save_fact'; fact: string | null; label: string; valueType: FactType; options: string[]; recorders: string[] }
+  | { type: 'remove_fact'; fact: string }
   | {
       type: 'approve' | 'decline';
       employee: string;
@@ -176,6 +189,8 @@ export type Preview = {
   blocked: { policy: string; people: string[] }[];
   /** The required rules that an exception goes past, or would if this request were approved. */
   bypassed: string[];
+  /** What goes away with a removed fact. */
+  removal: { records: number; policies: string[] } | null;
   partial: boolean;
   token: string;
 };

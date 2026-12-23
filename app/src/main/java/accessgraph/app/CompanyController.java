@@ -68,9 +68,10 @@ public class CompanyController {
     public record AttributeView(String label, Object value) {}
     public record Profile(String name, List<String> departments, List<String> projects, List<RoleView> roles,
                           List<AttributeView> attributes) {}
-    /** The role is needed only for assigning roles, the place for approving members and the assignment for approving roles. */
+    /** The role is needed only for assigning roles, the place for approving members, the assignment
+     *  for approving roles and the fact for recording something about a person. */
     public record Question(String employee, String action, String resource, String project, String role, Place place,
-                           RoleAssignment assignment, Mode mode) {}
+                           RoleAssignment assignment, String fact, Mode mode) {}
     /** The type says which change this is. A field that belongs to another type is an error. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes({
@@ -86,6 +87,8 @@ public class CompanyController {
         @JsonSubTypes.Type(value = DeclineBody.class, name = "decline"),
         @JsonSubTypes.Type(value = AskBody.class, name = "request_access"),
         @JsonSubTypes.Type(value = EndBody.class, name = "end_exception"),
+        @JsonSubTypes.Type(value = FactBody.class, name = "save_fact"),
+        @JsonSubTypes.Type(value = RemoveFactBody.class, name = "remove_fact"),
         @JsonSubTypes.Type(value = RemovePersonBody.class, name = "remove_person"),
         @JsonSubTypes.Type(value = DocumentBody.class, name = "save_document"),
         @JsonSubTypes.Type(value = RemoveDocumentBody.class, name = "remove_document")})
@@ -141,7 +144,7 @@ public class CompanyController {
         }
     }
 
-    /** Leave out the person to add someone. */
+    /** Leave out the person to add someone. The attributes name only the ones that change, and null clears one. */
     public record PersonBody(String person, String name, List<String> departments, List<String> projects, JsonNode attributes)
             implements ChangeBody {
         public Change toChange() {
@@ -175,6 +178,22 @@ public class CompanyController {
 
     public record DeclineBody(String employee, String role, ScopeType scopeType, String scope, String document) implements ChangeBody {
         public Change toChange() { return new Change.Decline(employee, ask(employee, role, scopeType, scope, document)); }
+    }
+
+    /** Leave out the fact to add one. The options are the choices, and empty for any other type. */
+    public record FactBody(String fact, String label, AttributeDefinition.Type valueType, List<String> options, List<String> recorders) implements ChangeBody {
+        public Change toChange() {
+            needs(label, "label");
+            needs(valueType, "valueType");
+            return new Change.SaveFact(Optional.ofNullable(fact), label, valueType, ids(options, "options"), ids(recorders, "recorders"));
+        }
+    }
+
+    public record RemoveFactBody(String fact) implements ChangeBody {
+        public Change toChange() {
+            needs(fact, "fact");
+            return new Change.RemoveFact(fact);
+        }
     }
 
     public record RemovePersonBody(String person) implements ChangeBody {
@@ -216,18 +235,23 @@ public class CompanyController {
     public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
                             String person, String role, ScopeType scopeType, String scope, boolean inEffect) {}
     public record PolicyView(String id, boolean enabled, PolicyText text) {}
-    /** The roles, and the ones they may give out, need the right to assign roles. The rest needs the right to edit people or attributes. */
-    public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> mayGive, Set<String> departments, Set<String> projects,
+    /**
+     * The roles, and the ones they may give out, need the right to assign roles. The facts they may record need the
+     * right to define facts. The attributes are only the ones that the viewer may record. The rest needs the right to
+     * edit people or to record something about them.
+     */
+    public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> mayGive, Set<String> mayRecord, Set<String> departments, Set<String> projects,
                                 Map<String, Object> attributes) {}
     /**
      * What the administration screens need. A part is null when this person may not use it. The document names are the
      * choices for a policy.
-     * Assignable roles are the ones this person may give out.
+     * Assignable roles are the ones this person may give out, and recordable facts the ones they may record. The attributes
+     * are the facts that they can use on some screen.
      */
     public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
-                                 List<PolicyView> policies, Map<String, String> documentNames, List<String> assignableRoles,
+                                 List<PolicyView> policies, Map<String, String> documentNames, List<String> assignableRoles, List<String> recordableFacts,
                                  List<PendingView> requests, List<ExceptionView> exceptions) {}
     public record Problem(String message, Result explanation) {}
 
@@ -323,7 +347,8 @@ public class CompanyController {
             throw new IllegalArgumentException("Unknown id " + question.resource());
         return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
                 Optional.ofNullable(question.project()), Optional.ofNullable(question.role()),
-                Optional.<Ask>ofNullable(question.place()).or(() -> Optional.ofNullable(question.assignment())), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
+                Optional.<Ask>ofNullable(question.place()).or(() -> Optional.ofNullable(question.assignment())),
+                Optional.ofNullable(question.fact()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
     }
 
     /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
@@ -335,9 +360,15 @@ public class CompanyController {
         // Someone with no rights at all gets the usual refusal and explanation.
         if (allowed.isEmpty()) CompanyService.require(company, actor, "inspect_access");
         boolean roles = allowed.contains("assign_roles"), people = allowed.contains("edit_people") || allowed.contains(Company.EDIT_ATTRIBUTES);
+        boolean facts = allowed.contains(Company.DEFINE_FACTS);
+        var recordable = company.recordableFacts(actor, today);
         var details = new TreeMap<String, PersonDetails>();
-        company.employees().forEach((id, e) -> details.put(id, new PersonDetails(e.name(), roles ? e.roles() : null, roles ? e.mayGive() : null,
-                people ? e.departments() : null, people ? e.projects() : null, people ? e.custom() : null)));
+        company.employees().forEach((id, e) -> {
+            var custom = new TreeMap<>(e.custom());
+            custom.keySet().retainAll(recordable);
+            details.put(id, new PersonDetails(e.name(), roles ? e.roles() : null, roles ? e.mayGive() : null, facts ? e.mayRecord() : null,
+                    people ? e.departments() : null, people ? e.projects() : null, people ? custom : null));
+        });
         var documents = new TreeMap<>(company.resources());
         documents.keySet().removeIf(id -> !allowed.contains("inspect_access") && !company.canSee(actor, id, today));
         var requests = company.pending().stream().map(r -> view(company, actor, r, today)).filter(r -> r.canApprove() || r.canTakeBack())
@@ -345,16 +376,18 @@ public class CompanyController {
         // Someone who only answers requests needs none of the lists that fill the forms.
         var exceptions = exceptions(company).stream().filter(e -> company.oversees(actor, e.document(), today)).toList();
         if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
-                null, null, List.of(), List.of(), null, null, List.of(), requests, exceptions);
+                null, null, List.of(), List.of(), null, null, List.of(), List.of(), requests, exceptions);
         boolean policies = allowed.contains("edit_policies");
+        var attributes = new TreeMap<>(company.attributes());
+        if (!policies && !facts) attributes.keySet().retainAll(recordable);
         var names = new TreeMap<String, String>();
         documents.forEach((id, document) -> names.put(id, document.name()));
         return new Administration(company.departments(), company.projects(), company.roles(), details,
-                people || policies ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
+                people || policies || facts ? attributes : null, allowed.contains("edit_documents") ? documents : null,
                 Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
                         : company.rules().stream().map(r -> new PolicyView(r.id(), r.enabled(), PolicyText.of(r, company, documents.keySet()))).toList(),
                 policies ? names : null,
-                company.assignableRoles(actor, today), requests, exceptions);
+                company.assignableRoles(actor, today), recordable, requests, exceptions);
     }
 
     private static List<ExceptionView> exceptions(Company company) {
