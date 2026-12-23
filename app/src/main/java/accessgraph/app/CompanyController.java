@@ -473,7 +473,7 @@ public class CompanyController {
             boolean given = entry.kind() == History.Kind.ROLE_GIVEN, right = entry.kind() == History.Kind.RIGHT_GIVEN;
             boolean inEffect = person != null && (given && person.roles().contains(role) || right && person.mayGive().contains(role.role()))
                     && seen.add(List.of(entry.kind(), entry.person().get(), role));
-            return new EventView(event.at(), event.source().actorName(), event.source().askedByName().orElse(null), event.source().steppedInFor(),
+            return new EventView(event.at(), event.source().actor().equals(Company.VISITOR) ? "You" : event.source().actorName(), event.source().askedByName().orElse(null), event.source().steppedInFor(),
                     entry.kind(), entry.text(), entry.person().orElse(null), role == null ? null : role.role(), role == null ? null : role.type(),
                     role == null ? null : role.scope().orElse(null), inEffect);
         }).toList();

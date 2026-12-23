@@ -289,7 +289,7 @@ The accepted cost is work and crowding. This is the largest screen, it has to ag
 - **Nothing waits for approval.** Someone who joins a project or gets a role from the visitor has it at once.
 - **Requests stay with the employees.** Edit company does not list them. Answering one is the job of whoever is in charge, on their own page. The visitor can end an exception that came of one.
 - **The company’s name is only a name.** The visitor and administrators can change it. No policy can use it, so renaming the company changes nobody’s access.
-- **The change itself is the same.** It gets the same preview, needs the same confirmation and appears in the history under “Visitor”.
+- **The change itself is the same.** It gets the same preview, needs the same confirmation and appears in the history under “You”.
 - **The company still has to make sense.** It keeps at least one administrator, departments cannot form a circle, and the limits of the demo apply.
 
 ## 18. Every place keeps a head

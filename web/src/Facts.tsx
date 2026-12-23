@@ -27,7 +27,6 @@ export function Facts({ company, propose }: Props) {
       <h2 id="facts" className="unseen">
         Facts about people
       </h2>
-      <p className="detail">Policies can use these. Everyone starts without a record, which counts as not meeting a rule.</p>
       <label>
         Fact
         <select value={id} onChange={(e) => setChosen(e.target.value)}>
@@ -78,7 +77,6 @@ function FactForm({ id, fact, company, propose }: Props & { id: string; fact?: F
         </label>
       )}
       <Choices title="Who can record it" options={byName(company.people)} chosen={recorders} onChange={setRecorders} />
-      <p className="detail">They can record it for everyone, including themselves. Administrators always can, and a policy can allow others.</p>
       <div className="actions">
         {id && fact && (
           <button type="button" onClick={() => propose(`Remove ${fact.label}`, { type: 'remove_fact', fact: id })}>

@@ -107,6 +107,7 @@ export type Report = {
   people: {
     id: string;
     name: string;
+    administrator: boolean;
     roles: string[];
     departments: string[];
     projects: string[];

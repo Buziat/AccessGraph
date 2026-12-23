@@ -252,7 +252,7 @@ class ApiTest {
         assertEquals("[]", shown.get("waiting").toString());
         assertTrue(shown.get("effects").toString().contains("\"name\":\"Hana\",\"document\":null,\"documentName\":null,\"gained\":[\"approve_members:Robotics\"]"), shown.toString());
         expectChange(204, "visitor", place("department", null, " Robotics ", "engineering", "hana"));
-        assertEquals(List.of("Made Hana Manager of Robotics / Visitor *", "Added Hana to Robotics / Visitor", "Added the department Robotics under Engineering / Visitor"), history(""));
+        assertEquals(List.of("Made Hana Manager of Robotics / You *", "Added Hana to Robotics / You", "Added the department Robotics under Engineering / You"), history(""));
         var robotics = placeCalled("departments", "Robotics");
         // She is in charge at once, and she stays until someone else is.
         expectChange(204, "maya", joins("maya", "[\"operations\",\"" + robotics + "\"]", "[]"));
@@ -432,6 +432,13 @@ class ApiTest {
         assertTrue(documents("sally").contains("forecast[read, approve]"));
         expectChange(204, "bob", role("remove_role", "bob", "administrator", "company", null));
         assertEquals(List.of(), documents("bob"));
+    }
+
+    @Test
+    void theReportSaysWhoIsAnAdministrator() throws Exception {
+        var found = new ArrayList<String>();
+        for (var p : send("GET", simulation + "/access", "bob", null).body().get("people")) if (p.get("administrator").booleanValue()) found.add(p.get("name").stringValue());
+        assertEquals(List.of("Bob"), found);
     }
 
     /** The page groups the policies by this. */
@@ -1339,13 +1346,13 @@ class ApiTest {
         expectChange(204, "visitor", move("backend", "operations"));
         expectChange(204, "visitor", document("forecast", "Forecast", "public"));
         assertEquals("PERMIT", decision("visitor", "hana", "read", "forecast"));
-        assertTrue(history("").stream().allMatch(line -> line.contains(" / Visitor")), history("")::toString);
+        assertTrue(history("").stream().allMatch(line -> line.contains(" / You")), history("")::toString);
 
         // Answering a request that is normally Omar's replaces nobody.
         expectChange(204, "maya", joins("henry", "[\"sales\"]", "[\"hermes\",\"kiwi\"]"));
         assertEquals(List.of("Maya joining Kiwi [\"Omar\"]*"), requests("visitor"));
         expectChange(204, "visitor", answer("approve", "henry", null, "project", "kiwi"));
-        assertTrue(history("Kiwi").getFirst().endsWith(" / Visitor for Maya"), history("Kiwi")::toString);
+        assertTrue(history("Kiwi").getFirst().endsWith(" / You for Maya"), history("Kiwi")::toString);
         expectChange(204, "sally", reading("request_access", null, "hermes-budget"));
         assertEquals(List.of("Sally reading Hermes Budget []*"), requests("visitor"));
         expectChange(204, "visitor", reading("approve", "sally", "hermes-budget"));

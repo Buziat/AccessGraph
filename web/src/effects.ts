@@ -42,9 +42,15 @@ const RECORD = 'record_fact:';
 const APPROVE = 'approve_members:';
 const ANSWER = 'approve_access:';
 
-/** Whether someone gains the right to give out a role. Administrators already have it, and a partial preview may not show it. */
-export const givesRoles = ({ effects, partial }: Preview, change: Change) =>
-  change.type === 'set_giving' && change.roles.length > 0 && (partial || effects.some((e) => e.gained.some((a) => a.startsWith(GIVE_ROLE))));
+/** What comes with a right that this change gives someone. A partial preview may not show that they gain it. */
+export function disclaimer({ effects, partial }: Preview, change: Change): string | undefined {
+  const gives = (right: string) => partial || effects.some((e) => e.gained.some((a) => a.startsWith(right)));
+  if (change.type === 'set_giving' && change.roles.length > 0 && gives(GIVE_ROLE))
+    return 'They can take these roles away too, and pass this right on. Each role they give out still needs approval from someone above it.';
+  if (change.type === 'save_fact' && change.recorders.length > 0 && gives(RECORD))
+    return 'They can record it for everyone, including themselves. Administrators always can, and a policy can allow others.';
+  return undefined;
+}
 
 const named = (actions: string[], prefix: string) => actions.filter((a) => a.startsWith(prefix)).map((a) => a.slice(prefix.length));
 
@@ -54,7 +60,18 @@ export const approval = (approvers: string[]) => (approvers.length > 0 ? list(ap
 /** Such as “Required rules” and “Training”. */
 export const quoted = (names: string[]) => list(names.map((n) => `“${n}”`), 'and');
 
-/** Such as "Can now give out the role Lead". Without a start, only the rest. */
+/** What someone may administer, as short lists. */
+export function rights(actions: string[]): { title: string; items: string[] }[] {
+  return [
+    { title: 'Can', items: actions.filter((a) => !a.includes(':')).map((a) => VERBS[a] ?? a) },
+    { title: 'Approves new members', items: named(actions, APPROVE) },
+    { title: 'Answers requests to read', items: named(actions, ANSWER) },
+    { title: 'Gives out roles', items: named(actions, GIVE_ROLE) },
+    { title: 'Records', items: named(actions, RECORD) },
+  ].filter((r) => r.items.length > 0);
+}
+
+/** Such as "Can now give out the role Lead". */
 export function sentences(start: string, last: string, actions: string[], subject = ''): string[] {
   const words = actions.filter((a) => !a.includes(':')).map((a) => VERBS[a] ?? a);
   const roles = named(actions, GIVE_ROLE);

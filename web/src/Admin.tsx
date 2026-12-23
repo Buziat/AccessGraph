@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
-import { approval, byPerson, givesRoles, list, quoted, summary, withoutEffect } from './effects';
+import { approval, byPerson, disclaimer, list, quoted, summary, withoutEffect } from './effects';
 import { Facts } from './Facts';
 import { Logic, Policies } from './Policies';
 import { Places } from './Places';
@@ -406,12 +406,7 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
           </ul>
         </div>
       )}
-      {preview && givesRoles(preview, change) && (
-        <p className="missing">
-          They can take these roles away too, and pass this right on. Each role they give out still needs approval from
-          someone above it.
-        </p>
-      )}
+      {preview && disclaimer(preview, change) && <p className="missing">{disclaimer(preview, change)}</p>}
       {preview?.removal && (
         <p className="missing">
           This also deletes {preview.removal.records === 1 ? 'one person’s record' : `the records of ${preview.removal.records} people`}

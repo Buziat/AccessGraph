@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Change, Effect, Preview } from './api';
-import { approval, byPerson, givesRoles, sentences, summary, withoutEffect } from './effects';
+import { approval, byPerson, disclaimer, rights, sentences, summary, withoutEffect } from './effects';
 
 const effect = (employee: string, name: string, documentName: string | null, gained: string[], lost: string[]): Effect => ({
   employee,
@@ -56,13 +56,17 @@ test('a request says who can approve it', () => {
   expect(approval([])).toBe('an administrator');
 });
 
-test('rights read as sentences without a start', () => {
-  const rights = ['edit_people', 'assign_role:Lead', 'approve_members:Backend', 'approve_members:Kiwi'];
-  expect(sentences('', 'and', rights).map((s) => s.trim())).toEqual([
-    'manage people',
-    'give out the role Lead',
-    'approve new members of Backend and Kiwi',
+test('rights are short lists', () => {
+  expect(rights(['edit_people', 'assign_role:Lead', 'approve_members:Backend', 'approve_members:Kiwi', 'approve_access:Plan: B'])).toEqual([
+    { title: 'Can', items: ['manage people'] },
+    { title: 'Approves new members', items: ['Backend', 'Kiwi'] },
+    { title: 'Answers requests to read', items: ['Plan: B'] },
+    { title: 'Gives out roles', items: ['Lead'] },
   ]);
+  expect(rights([])).toEqual([]);
+});
+
+test('rights to record and to answer read as sentences', () => {
   expect(sentences('Can now', 'and', ['bypass_rules', 'record_fact:Clearance', 'record_fact:Training', 'approve_access:Notes'])).toEqual([
     'Can now let exceptions past required rules',
     'Can now record “Clearance” and “Training”',
@@ -83,14 +87,17 @@ test('a policy that changes nothing says why', () => {
   expect(withoutEffect({ ...preview, effects: [effect('hana', 'Hana', 'Notes', ['read'], [])] }, turn(true))).toBeUndefined();
 });
 
-test('the note about giving out roles needs someone who gains that right', () => {
+test('a disclaimer comes with a right that someone gains', () => {
   const preview: Preview = { effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' };
   const giving = (...roles: string[]): Change => ({ type: 'set_giving', employee: 'omar', roles });
-  const gained = { ...preview, effects: [effect('omar', 'Omar', null, ['assign_role:Lead'], [])] };
-  expect(givesRoles(gained, giving('lead'))).toBe(true);
-  // An administrator could already do it, and taking the right away gives nothing.
-  expect(givesRoles(preview, giving('lead'))).toBe(false);
-  expect(givesRoles({ ...preview, effects: [effect('omar', 'Omar', null, [], ['assign_role:Lead'])] }, giving())).toBe(false);
-  expect(givesRoles({ ...preview, partial: true }, giving('lead'))).toBe(true);
-  expect(givesRoles(gained, { type: 'remove_person', person: 'omar' })).toBe(false);
+  const recording = (...recorders: string[]): Change => ({ type: 'save_fact', fact: null, label: 'Clearance', valueType: 'BOOLEAN', options: [], recorders });
+  const gains = (right: string) => ({ ...preview, effects: [effect('omar', 'Omar', null, [right], [])] });
+  expect(disclaimer(gains('assign_role:Lead'), giving('lead'))).toContain('take these roles away too');
+  expect(disclaimer(gains('record_fact:Clearance'), recording('omar'))).toContain('including themselves');
+  // An administrator could already do it, and choosing nobody gives nothing.
+  expect(disclaimer(preview, giving('lead'))).toBeUndefined();
+  expect(disclaimer(preview, recording('omar'))).toBeUndefined();
+  expect(disclaimer(gains('record_fact:Clearance'), recording())).toBeUndefined();
+  expect(disclaimer({ ...preview, partial: true }, giving('lead'))).toContain('take these roles away too');
+  expect(disclaimer(gains('assign_role:Lead'), { type: 'remove_person', person: 'omar' })).toBeUndefined();
 });

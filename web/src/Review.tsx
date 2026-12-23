@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Confirm, type Proposal } from './Admin';
 import * as api from './api';
 import type { Change, HistoryEvent, Report } from './api';
-import { approval, sentences } from './effects';
+import { approval, rights } from './effects';
 
 type Props = { simulation: string; viewAs: string; loaded: number; onChanged: () => void };
 
@@ -106,8 +106,7 @@ function Everyone({ report }: { report: Report }) {
           </tbody>
         </table>
       </div>
-      <h3>Exceptions</h3>
-      {report.people.every((p) => p.exceptions.length === 0) && <p>Nobody has an exception.</p>}
+      {report.people.some((p) => p.exceptions.length > 0) && <h3>Exceptions</h3>}
       <ul>
         {report.people.flatMap((p) =>
           p.exceptions.map((e) => (
@@ -118,12 +117,20 @@ function Everyone({ report }: { report: Report }) {
         )}
       </ul>
       <h3>Administrative rights</h3>
-      <ul>
+      <ul className="rights">
         {report.people
-          .filter((p) => p.rights.length > 0)
+          .filter((p) => p.administrator || p.rights.length > 0)
           .map((p) => (
             <li key={p.id}>
-              <strong>{p.name}</strong> can {sentences('', 'and', p.rights).map((s) => s.trim()).join('; ')}.
+              <h4>{p.name}</h4>
+              <dl>
+                {(p.administrator ? [{ title: 'Can', items: ['do everything'] }] : rights(p.rights)).map(({ title, items }) => (
+                  <div key={title}>
+                    <dt>{title}</dt>
+                    <dd>{items.join(', ')}</dd>
+                  </div>
+                ))}
+              </dl>
             </li>
           ))}
       </ul>
@@ -133,11 +140,10 @@ function Everyone({ report }: { report: Report }) {
 
 function History({ events, onUndo }: { events: HistoryEvent[]; onUndo: (event: HistoryEvent) => void }) {
   const [by, setBy] = useState('');
-  const [onlyRoles, setOnlyRoles] = useState(false);
   // Asking for something counts too. Otherwise a role someone asked for would show only under whoever approved it.
   const names = [...new Set(events.flatMap((e) => [e.actor, ...(e.askedBy ? [e.askedBy] : [])]))].sort();
   const person = names.includes(by) ? by : '';
-  const shown = events.filter((e) => (!person || e.actor === person || e.askedBy === person) && (!onlyRoles || e.kind !== 'OTHER'));
+  const shown = events.filter((e) => !person || e.actor === person || e.askedBy === person);
   return (
     <section aria-labelledby="history">
       <h2 id="history">History</h2>
@@ -150,10 +156,6 @@ function History({ events, onUndo }: { events: HistoryEvent[]; onUndo: (event: H
               <option key={n}>{n}</option>
             ))}
           </select>
-        </label>
-        <label>
-          <input type="checkbox" checked={onlyRoles} onChange={(e) => setOnlyRoles(e.target.checked)} />
-          Only roles and the right to give them out
         </label>
       </div>
       {shown.length === 0 && <p>Nothing has changed yet.</p>}
