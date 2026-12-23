@@ -169,7 +169,20 @@ The accepted cost is that someone has to look. The history makes that possible. 
 - **Requests outlive the right.** If Maya loses the right while a request of hers waits, the approver still decides.
 - **The starting company has no entries.** The history cannot say who made Sally a manager.
 
-**Open question.** Someone who edits people can record training, including their own. A missing training record blocks almost every document, so this right is stronger than it looks.
+## 12. Recording training is a right of its own
+
+**Step 21 decision.** Whoever may record training may record it for everyone, including themselves. The risk is accepted when the right is given.
+
+That holds only if the person giving the right knows it is included. It used to be a hidden part of managing people. It is now a separate right, `edit_attributes`, which covers training and any other attribute an administrator defines. It has its own policy and appears by name in previews and in the overview. Human Resources has both by default, and an administrator can switch this one off alone.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Nobody records their own | Two people can record it for each other. |
+| The person's manager confirms | The manager does not know more about the training than Human Resources does. |
+
+The accepted cost is that Human Resources can skip training for others, and renew their own. The history shows who recorded it. One limit comes from the default training requirement, which also covers administrative rights. Someone whose own record is missing cannot use this right at all, so another person has to record it for them first.
+
+In a real company the training system would record completion with no person involved. The separate right allows that. An account that has only this right can change attributes and nothing else about a person.
 
 ## Acceptance examples
 

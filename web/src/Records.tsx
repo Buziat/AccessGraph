@@ -11,19 +11,23 @@ type Props = { company: Company; propose: Propose };
 export const formKey = (id: string, records: Record<string, unknown>) =>
   id ? id + JSON.stringify(records[id]) : `new ${Object.keys(records).length}`;
 
+/** Recording training needs another right than the rest. Whatever this person may not change is shown and locked. */
+type PeopleProps = Props & { canEdit: boolean; canRecord: boolean };
+
 /** Adds, edits and removes people. Roles are separate because they need another right. */
-export function People({ company, propose }: Props) {
+export function People({ company, propose, canEdit, canRecord }: PeopleProps) {
   const [chosen, setChosen] = useState('');
   // Someone who was just removed is no longer a valid choice.
-  const person = company.people[chosen];
-  const id = person ? chosen : '';
+  const fallback = canEdit ? '' : (byName(company.people)[0]?.[0] ?? '');
+  const id = company.people[chosen] ? chosen : fallback;
+  const person = company.people[id];
   return (
     <section aria-labelledby="people">
       <h2 id="people">People</h2>
       <label>
         Person
         <select value={id} onChange={(e) => setChosen(e.target.value)}>
-          <option value="">New person</option>
+          {canEdit && <option value="">New person</option>}
           {byName(company.people).map(([key, p]) => (
             <option key={key} value={key}>
               {p.name}
@@ -31,12 +35,20 @@ export function People({ company, propose }: Props) {
           ))}
         </select>
       </label>
-      <PersonForm key={formKey(id, company.people)} id={id} person={person} company={company} propose={propose} />
+      <PersonForm
+        key={formKey(id, company.people)}
+        id={id}
+        person={person}
+        company={company}
+        propose={propose}
+        canEdit={canEdit}
+        canRecord={canRecord}
+      />
     </section>
   );
 }
 
-function PersonForm({ id, person, company, propose }: Props & { id: string; person?: PersonDetails }) {
+function PersonForm({ id, person, company, propose, canEdit, canRecord }: PeopleProps & { id: string; person?: PersonDetails }) {
   const [name, setName] = useState(person?.name ?? '');
   const [departments, setDepartments] = useState(person?.departments ?? []);
   const [projects, setProjects] = useState(person?.projects ?? []);
@@ -65,14 +77,14 @@ function PersonForm({ id, person, company, propose }: Props & { id: string; pers
     >
       <label>
         Name
-        <input value={name} required maxLength={100} onChange={(e) => setName(e.target.value)} />
+        <input value={name} disabled={!canEdit} required maxLength={100} onChange={(e) => setName(e.target.value)} />
       </label>
-      <Choices title="Departments" options={byName(company.departments)} chosen={departments} onChange={setDepartments} />
-      <Choices title="Projects" options={byName(company.projects)} chosen={projects} onChange={setProjects} />
+      <Choices title="Departments" options={byName(company.departments)} chosen={departments} onChange={setDepartments} disabled={!canEdit} />
+      <Choices title="Projects" options={byName(company.projects)} chosen={projects} onChange={setProjects} disabled={!canEdit} />
       {flags.map(([key, a]) => (
         <label key={key}>
           {a.label}
-          <select value={String(attributes[key] ?? '')} onChange={(e) => setFlag(key, e.target.value)}>
+          <select value={String(attributes[key] ?? '')} disabled={!canRecord} onChange={(e) => setFlag(key, e.target.value)}>
             <option value="">No record</option>
             <option value="true">Yes</option>
             <option value="false">No</option>
@@ -80,7 +92,7 @@ function PersonForm({ id, person, company, propose }: Props & { id: string; pers
         </label>
       ))}
       <div className="actions">
-        {id && person && (
+        {canEdit && id && person && (
           <button type="button" onClick={() => propose(`Remove ${person.name}`, { type: 'remove_person', person: id })}>
             Remove
           </button>
@@ -197,11 +209,12 @@ type ChoicesProps = {
   options: [string, { name: string }][];
   chosen: string[];
   onChange: (chosen: string[]) => void;
+  disabled?: boolean;
 };
 
-export function Choices({ title, options, chosen, onChange }: ChoicesProps) {
+export function Choices({ title, options, chosen, onChange, disabled }: ChoicesProps) {
   return (
-    <fieldset>
+    <fieldset disabled={disabled}>
       <legend>{title}</legend>
       {options.map(([id, { name }]) => (
         <label key={id} className="choice">

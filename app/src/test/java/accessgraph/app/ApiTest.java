@@ -120,7 +120,7 @@ class ApiTest {
 
     @Test
     void theInterfaceFollowsThePerson() throws Exception {
-        assertEquals("[\"approve_members\",\"approve_roles\",\"assign_roles\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
+        assertEquals("[\"approve_members\",\"approve_roles\",\"assign_roles\",\"edit_attributes\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
         assertEquals("[\"approve_members\",\"approve_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[]", send("GET", simulation + "/permissions", "hana", null).body().toString());
@@ -333,7 +333,7 @@ class ApiTest {
         var token = preview("maya", assign).body().get("token").stringValue();
         letMayaGiveOut();
         assertEquals(403, confirm("maya", assign, token).status());
-        assertEquals("[\"edit_people\"]", send("GET", simulation + "/permissions", "maya", null).body().toString());
+        assertEquals("[\"edit_attributes\",\"edit_people\"]", send("GET", simulation + "/permissions", "maya", null).body().toString());
         expectChange(204, "omar", assign);
         expectChange(204, "bob", giving("omar"));
         expectChange(403, "omar", role("remove_role", "henry", "lead", "project", "kiwi"));
@@ -705,6 +705,38 @@ class ApiTest {
         assertEquals(List.of(), requests("bob"));
     }
 
+    /** Step 21. The right covers everyone, so whoever gives it out must be able to see it and withhold it. */
+    @Test
+    void recordingTrainingIsARightOfItsOwn() throws Exception {
+        var trained = "{\"training_completed\":true}";
+        expectChange(204, "maya", joins("maya", "[\"operations\"]", "[]").replace(trained, "{}"));
+        // Her own rights need training too. Without a record she cannot restore it, so someone else has to.
+        expectChange(403, "maya", joins("maya", "[\"operations\"]", "[]"));
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"training\",\"enabled\":false}");
+        expectChange(204, "maya", joins("maya", "[\"operations\"]", "[]"));
+        assertEquals("Changed “Training completed” for Maya from no record to yes / Maya", history("").getFirst());
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"training\",\"enabled\":true}");
+
+        // Without it she still manages people, and cannot slip a record in with another edit or a new person.
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"hr-attributes\",\"enabled\":false}");
+        assertEquals("[\"edit_people\"]", send("GET", simulation + "/permissions", "maya", null).body().toString());
+        expectChange(403, "maya", person("henry", "Henry", "sales", trained));
+        expectChange(403, "maya", person("henry", "Hank", "sales", trained));
+        expectChange(403, "maya", person(null, "Zoë", "sales", trained));
+        expectChange(403, "maya", joins("maya", "[\"operations\"]", "[]").replace(trained, "{}"));
+        expectChange(204, "maya", person("henry", "Hank", "sales", "{}"));
+        expectChange(204, "maya", person(null, "Zoë", "sales", "{}"));
+
+        // The other way around, as an automatic training system would have it.
+        expectChange(204, "bob", policy("hana-records", """
+                {"name": "Hana records training", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_attributes"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "hana"}}}"""));
+        expectChange(204, "hana", person("henry", "Hank", "sales", trained));
+        for (var change : List.of(person("henry", "Henry", "sales", trained), person("henry", "Hank", "backend", trained), person("henry", "Hank", "backend", "{}"),
+                person(null, "Yan", "sales", trained), "{\"type\":\"remove_person\",\"person\":\"henry\"}")) expectChange(403, "hana", change);
+    }
+
     @Test
     void previewShowsTheEffectsAndSavesNothing() throws Exception {
         var shown = preview("bob", move("backend", "operations")).body();
@@ -722,8 +754,8 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        // Five other rights, each of the six roles, and new members of nine departments and projects.
-        assertEquals(20, promoted.get(0).get("gained").size());
+        // Six other rights, each of the six roles, and new members of nine departments and projects.
+        assertEquals(21, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");

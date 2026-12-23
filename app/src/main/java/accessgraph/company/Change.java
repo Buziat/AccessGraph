@@ -2,6 +2,7 @@ package accessgraph.company;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -18,6 +19,9 @@ public sealed interface Change {
 
     /** The administrative action that must be allowed. */
     String action();
+
+    /** Every action that must be allowed, when one change can touch things that need different rights. */
+    default Set<String> actions(Company company) { return Set.of(action()); }
 
     /** The existing document that this change edits or removes, if there is one. */
     default Optional<String> document() { return Optional.empty(); }
@@ -95,6 +99,20 @@ public sealed interface Change {
                       JsonNode attributes) implements Change {
         public SavePerson { requireName(name); }
         public String action() { return "edit_people"; }
+
+        /** Someone who may change only attributes can still save a person when nothing else is different. */
+        public Set<String> actions(Company company) {
+            var old = person.map(company.employees()::get);
+            if (person.isPresent() && old.isEmpty()) return Set.of(action());
+            var now = changed(company);
+            var actions = new TreeSet<String>();
+            if (!now.custom().equals(old.map(Employee::custom).orElse(Map.of()))) actions.add(Company.EDIT_ATTRIBUTES);
+            boolean onlyAttributes = old.isPresent() && now.name().equals(old.get().name())
+                    && now.departments().equals(old.get().departments()) && now.projects().equals(old.get().projects());
+            if (!onlyAttributes || actions.isEmpty()) actions.add(action());
+            return actions;
+        }
+
         public Company applyTo(Company company, Context context) { return company.proposePerson(person.orElse(context.newId()), changed(company), context.actor(), context.date()); }
 
         Employee changed(Company company) {

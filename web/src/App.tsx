@@ -9,6 +9,7 @@ const ADMINISTRATION: Record<string, string> = {
   approve_members: 'Approve new members',
   approve_roles: 'Approve new roles',
   assign_roles: 'Assign roles',
+  edit_attributes: 'Record training',
   edit_documents: 'Manage documents',
   edit_organization: 'Change departments',
   edit_people: 'Manage people',

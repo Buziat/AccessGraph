@@ -123,7 +123,8 @@ public class CompanyService {
                 && company.request(employee, ask).filter(request -> request.requestedBy().equals(actor)).isPresent();
         var assigned = change.assignedRoles(company);
         for (var role : assigned) require(company, actor, change.action(), Optional.of(role), Optional.empty());
-        if (assigned.isEmpty() && !takesBack) require(company, actor, change.action(), Optional.empty(), change.ask());
+        if (assigned.isEmpty() && !takesBack)
+            for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask());
         // Someone with limited rights cannot edit a document they cannot see, or learn from the refusal that it exists.
         change.document().ifPresent(id -> {
             if (!company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))

@@ -41,8 +41,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public static final String APPROVE_MEMBERS = "approve_members";
     /** Asked about one role in one place at a time. */
     public static final String APPROVE_ROLES = "approve_roles";
+    /** Training and other attributes. Separate from editing people, because policies trust these records. */
+    public static final String EDIT_ATTRIBUTES = "edit_attributes";
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
-            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, "edit_organization", "edit_people", "edit_documents", "inspect_access");
+            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, "edit_organization", "edit_people", EDIT_ATTRIBUTES,
+                    "edit_documents", "inspect_access");
     /** Fixed lists, so a misspelled type cannot slip past a requirement that names it. */
     public static final List<String> DOCUMENT_TYPES = List.of("budget", "design", "manual", "plan", "report");
     public static final List<String> SENSITIVITIES = List.of("public", "internal", "restricted");

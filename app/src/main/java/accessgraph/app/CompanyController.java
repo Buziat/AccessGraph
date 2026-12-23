@@ -183,7 +183,7 @@ public class CompanyController {
     public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
                             String person, String role, ScopeType scopeType, String scope, boolean inEffect) {}
     public record PolicyView(String id, String name, Kind kind, boolean enabled) {}
-    /** The roles, and the ones they may give out, need the right to assign roles. The rest needs the right to edit people. */
+    /** The roles, and the ones they may give out, need the right to assign roles. The rest needs the right to edit people or attributes. */
     public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> mayGive, Set<String> departments, Set<String> projects,
                                 Map<String, Object> attributes) {}
     /**
@@ -285,7 +285,7 @@ public class CompanyController {
         var allowed = Company.ADMINISTRATIVE_ACTIONS.stream().filter(a -> company.mayAdminister(actor, a, today)).toList();
         // Someone with no rights at all gets the usual refusal and explanation.
         if (allowed.isEmpty()) CompanyService.require(company, actor, "inspect_access");
-        boolean roles = allowed.contains("assign_roles"), people = allowed.contains("edit_people");
+        boolean roles = allowed.contains("assign_roles"), people = allowed.contains("edit_people") || allowed.contains(Company.EDIT_ATTRIBUTES);
         var details = new TreeMap<String, PersonDetails>();
         company.employees().forEach((id, e) -> details.put(id, new PersonDetails(e.name(), roles ? e.roles() : null, roles ? e.mayGive() : null,
                 people ? e.departments() : null, people ? e.projects() : null, people ? e.custom() : null)));

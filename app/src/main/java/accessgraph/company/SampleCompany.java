@@ -63,6 +63,9 @@ public final class SampleCompany {
                 new Compare(new Item(), IN, new Attribute("resource.projects")));
         // Requirements limit using a document, not seeing it. Someone who lacks training sees what it would unlock.
         var isUse = new Not(action(Company.DISCOVER));
+        var humanResources = new AnyItem(new Attribute("user.roles"), new And(List.of(
+                new Compare(new ItemField("role"), EQUAL, new Literal("hr")),
+                new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))));
         return List.of(
             new Rule("training", "Training completed", Kind.REQUIREMENT, true, new And(List.of(isUse, new Not(sensitivity("public")))),
                 new Compare(new Attribute("user.custom.training_completed"), EQUAL, new Literal(true))),
@@ -90,10 +93,9 @@ public final class SampleCompany {
             new Rule("project-read", "Project members read", Kind.GRANT, true, action("read"), sharesProject),
             new Rule("lead-approve", "Project leads approve for their project", Kind.GRANT, true, action("approve"),
                 role("lead", "project", EQUAL, new Attribute("request.project"))),
-            new Rule("hr-people", "Human Resources manages people", Kind.GRANT, true, action("edit_people"),
-                new AnyItem(new Attribute("user.roles"), new And(List.of(
-                    new Compare(new ItemField("role"), EQUAL, new Literal("hr")),
-                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))),
+            new Rule("hr-people", "Human Resources manages people", Kind.GRANT, true, action("edit_people"), humanResources),
+            // Step 21. Whoever has this right can use it for everyone, including themselves.
+            new Rule("hr-attributes", "Human Resources records training", Kind.GRANT, true, action(Company.EDIT_ATTRIBUTES), humanResources),
             // Steps 18 and 20. Nobody but administrators starts with this right. Whoever has it can pass it on.
             new Rule("role-givers", "People give out the roles they were trusted with", Kind.GRANT, true, action(Company.ASSIGN_ROLES),
                 new Compare(new Attribute("user.id"), IN, new Attribute("request.role_givers"))),

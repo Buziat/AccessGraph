@@ -9,6 +9,7 @@ const VERBS: Record<string, string> = {
   approve: 'approve',
   edit_documents: 'manage documents',
   edit_organization: 'change departments',
+  edit_attributes: 'record training',
   edit_people: 'manage people',
   edit_policies: 'edit policies',
   inspect_access: "inspect other people's access",

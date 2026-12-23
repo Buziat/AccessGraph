@@ -37,7 +37,14 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
     <main className="admin">
       <Requests requests={company.requests} propose={propose} />
       {permissions.includes('edit_organization') && <Departments company={company} propose={propose} />}
-      {permissions.includes('edit_people') && <People company={company} propose={propose} />}
+      {(permissions.includes('edit_people') || permissions.includes('edit_attributes')) && (
+        <People
+          company={company}
+          propose={propose}
+          canEdit={permissions.includes('edit_people')}
+          canRecord={permissions.includes('edit_attributes')}
+        />
+      )}
       {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
       {permissions.includes('edit_documents') && <Documents company={company} propose={propose} />}
       {permissions.includes('assign_roles') && <Giving company={company} propose={propose} />}
