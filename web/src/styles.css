@@ -86,6 +86,9 @@ main > section, .panel > section, .content > div > section, main.message {
 main.message { max-width: 36rem; margin-top: 3rem; }
 main.message > * + * { margin-top: 0.75rem; }
 
+/* Names a panel for screen readers. On the page, the highlighted menu item already does. */
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 .hero { max-width: 44rem; margin: 1.25rem auto 2rem; text-align: center; }
 .hero h2 { margin-bottom: 0.5rem; font-size: clamp(1.75rem, 5vw, 2.5rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.03em; }
 .hero p { font-size: 1.05rem; }
@@ -149,11 +152,12 @@ nav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 main.workspace { display: grid; grid-template-columns: 15rem minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; gap: 1.25rem; }
 .workspace > .content { grid-area: 1 / 2 / 3 / 3; min-width: 0; }
 .workspace > .profile { grid-area: 2 / 1; }
+.editing > .note { grid-column: 1 / -1; text-align: center; }
+.editing > .content { grid-area: 2 / 2; }
 .who { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
 .who h2 { margin: 0; }
 .menu h3 { margin: 0.75rem 0 0.25rem; font-size: 0.875rem; }
 .menu nav > p { padding: 0 0.75rem; }
-.menu > p { margin-bottom: 0.5rem; }
 h2 + button { margin-bottom: 0.75rem; }
 .columns { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(20rem, 1.4fr); align-items: start; gap: 1.25rem; }
 .sections { flex-flow: column; gap: 0.25rem; }
@@ -288,7 +292,7 @@ dialog::backdrop { background: rgb(0 0 0 / 60%); backdrop-filter: blur(3px); }
 @media (max-width: 60rem) {
   header { position: static; }
   main.workspace, .columns { grid-template-columns: minmax(0, 1fr); }
-  .workspace > .content, .workspace > .profile { grid-area: auto; }
+  .workspace > .content, .workspace > .profile, .editing > .content { grid-area: auto; }
   .workspace > .profile { order: 1; }
   .sections { flex-flow: row wrap; }
   .sections h3, .sections > p { flex-basis: 100%; }

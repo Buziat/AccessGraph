@@ -85,13 +85,15 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
     ));
   const props = { simulation, viewAs, loaded: view.loaded, onChanged };
   return (
-    <main className="workspace" aria-busy={view.loaded !== loaded}>
-      <section className="menu" aria-labelledby="whose">
-        <div className="who">
-          {profile && <Avatar name={profile.name} large />}
-          <h2 id="whose">{profile ? profile.name : 'Edit company'}</h2>
-        </div>
-        {!employee && <p>Changes here take effect at once. No employee’s limits apply to you.</p>}
+    <main className={employee ? 'workspace' : 'workspace editing'} aria-busy={view.loaded !== loaded}>
+      {!employee && <p className="note">This menu is outside the company simulation. No employee rules apply here.</p>}
+      <section className="menu" aria-label={profile ? profile.name : 'Edit company'}>
+        {profile && (
+          <div className="who">
+            <Avatar name={profile.name} large />
+            <h2 id="whose">{profile.name}</h2>
+          </div>
+        )}
         <nav className="sections" aria-label={profile ? `What ${profile.name} can do` : 'What you can edit'}>
           {employee && <h3>Can view</h3>}
           {employee && list(canView)}

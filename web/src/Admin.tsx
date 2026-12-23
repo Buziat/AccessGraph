@@ -38,7 +38,9 @@ export function Admin({ simulation, viewAs, company, permissions, section, onCha
     <>
       <div className="admin panel">
         {section === 'Requests' && <Requests requests={company.requests} propose={propose} />}
-        {(section === 'Requests' || section === 'Exceptions') && company.exceptions.length > 0 && <Exceptions exceptions={company.exceptions} propose={propose} />}
+        {(section === 'Requests' || section === 'Exceptions') && company.exceptions.length > 0 && (
+          <Exceptions exceptions={company.exceptions} propose={propose} alone={section === 'Exceptions'} />
+        )}
         {section === 'Departments' && <Departments company={company} propose={propose} />}
         {section === 'People' && <People company={company} propose={propose} canEdit={permissions.includes('edit_people')} />}
         {section === 'Facts' && <Facts company={company} propose={propose} />}
@@ -65,7 +67,9 @@ function Requests({ requests, propose }: { requests: PendingRequest[]; propose: 
   const stepIns = requests.filter((r) => r.steppingIn);
   return (
     <section aria-labelledby="requests">
-      <h2 id="requests">Requests</h2>
+      <h2 id="requests" className="unseen">
+        Requests
+      </h2>
       {requests.length === stepIns.length && <p>Nothing is waiting for you.</p>}
       <RequestList requests={requests.filter((r) => !r.steppingIn)} propose={propose} />
       {stepIns.length > 0 && (
@@ -80,10 +84,12 @@ function Requests({ requests, propose }: { requests: PendingRequest[]; propose: 
 }
 
 /** Exceptions stay until someone ends them, even when their holder changes jobs. */
-function Exceptions({ exceptions, propose }: { exceptions: Company['exceptions']; propose: Propose }) {
+function Exceptions({ exceptions, propose, alone }: { exceptions: Company['exceptions']; propose: Propose; alone: boolean }) {
   return (
     <section aria-labelledby="exceptions">
-      <h2 id="exceptions">Exceptions in effect</h2>
+      <h2 id="exceptions" className={alone ? 'unseen' : undefined}>
+        Exceptions in effect
+      </h2>
       <p className="detail">Each lets one person read one document until someone ends it.</p>
       <ul className="rows">
         {exceptions.map((e) => {
@@ -157,7 +163,9 @@ function Departments({ company, propose }: { company: Company; propose: Propose 
 
   return (
     <section aria-labelledby="departments">
-      <h2 id="departments">Departments</h2>
+      <h2 id="departments" className="unseen">
+        Departments
+      </h2>
       <Tree company={company} parent={null} />
       <form
         onSubmit={(e) => {
@@ -247,7 +255,7 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
 
   return (
     <section aria-labelledby="roles">
-      <h2 id="roles">Roles</h2>
+      <h2 id="roles">Who has which role</h2>
       <label>
         Person
         <select value={person} onChange={(e) => setPerson(e.target.value)}>

@@ -23,7 +23,9 @@ export function People({ company, propose, canEdit }: PeopleProps) {
   const person = company.people[id];
   return (
     <section aria-labelledby="people">
-      <h2 id="people">People</h2>
+      <h2 id="people" className="unseen">
+        People
+      </h2>
       <label>
         Person
         <select value={id} onChange={(e) => setChosen(e.target.value)}>
@@ -135,7 +137,9 @@ export function Documents({ company, propose }: Props) {
   const id = document ? chosen : '';
   return (
     <section aria-labelledby="manage-documents">
-      <h2 id="manage-documents">Documents</h2>
+      <h2 id="manage-documents" className="unseen">
+        Documents
+      </h2>
       <label>
         Document
         <select value={id} onChange={(e) => setChosen(e.target.value)}>

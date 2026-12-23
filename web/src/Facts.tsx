@@ -24,7 +24,9 @@ export function Facts({ company, propose }: Props) {
   const id = facts[chosen] ? chosen : '';
   return (
     <section aria-labelledby="facts">
-      <h2 id="facts">Facts about people</h2>
+      <h2 id="facts" className="unseen">
+        Facts about people
+      </h2>
       <p className="detail">Policies can use these. Everyone starts without a record, which counts as not meeting a rule.</p>
       <label>
         Fact
