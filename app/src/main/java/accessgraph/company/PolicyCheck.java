@@ -62,10 +62,11 @@ final class PolicyCheck {
             entry("request.action", Shape.oneOf(Stream.concat(Company.DOCUMENT_ACTIONS.stream(),
                     Company.ADMINISTRATIVE_ACTIONS.stream()).sorted().toArray(String[]::new))),
             entry("request.project", TEXT),
-            // The roles whose holders may give out the role being assigned.
+            // The people who may give out the role being assigned.
             entry("request.role_givers", Shape.listOf(TEXT)),
-            // The nearest people in charge of the department or project that someone would join.
+            // For approvals, the nearest people in charge and everyone in charge above them.
             entry("request.in_charge", Shape.listOf(TEXT)),
+            entry("request.higher_up", Shape.listOf(TEXT)),
             entry("request.date", Shape.of(Type.DATE)));
 
     private final Map<String, AttributeDefinition> attributes;

@@ -1,7 +1,8 @@
 package accessgraph.company;
 
 import java.time.LocalDate;
-import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -63,28 +64,54 @@ public class CompanyService {
         var company = store.load(simulation);
         if (!check(company, actor, change).token().equals(token))
             throw new IllegalStateException("The effects are no longer the ones you were shown. Preview the change again");
+        var after = change.applyTo(company, new Change.Context(actor, LocalDate.now(), newId()));
         switch (change) {
             case Change.MoveDepartment move -> store.moveDepartment(simulation, move.department(), move.parent());
-            case Change.AssignRole assign -> store.assignRole(simulation, assign.employee(), assign.role());
+            case Change.AssignRole assign -> saveRole(simulation, assign.employee(), assign.role(), after);
             case Change.RemoveRole remove -> store.removeRole(simulation, remove.employee(), remove.role());
-            case Change.DelegateRoles delegate -> store.delegateRoles(simulation, delegate.role(), new HashSet<>(delegate.assignable()));
+            case Change.SetGiving set -> store.saveGiving(simulation, set.employee(), after.employees().get(set.employee()).mayGive());
             case Change.SavePolicy save -> store.savePolicy(simulation, save.rule());
             case Change.EnablePolicy enable -> store.savePolicy(simulation, enable.changed(company));
-            case Change.SavePerson save -> {
-                var id = save.person().orElseGet(CompanyService::newId);
-                savePerson(simulation, id, save.saveAs(id, company, actor, LocalDate.now()));
-            }
-            case Change.ApproveJoin approve -> savePerson(simulation, approve.employee(), company.approveJoin(approve.employee(), approve.joins()));
-            case Change.DeclineJoin decline -> savePerson(simulation, decline.employee(), company.declineJoin(decline.employee(), decline.joins()));
+            case Change.SavePerson save -> savePerson(simulation, added(save.person(), company.employees(), after.employees()), after);
+            case Change.Approve(var employee, Place place) -> savePerson(simulation, employee, after);
+            case Change.Approve(var employee, RoleAssignment role) -> saveRole(simulation, employee, role, after);
+            case Change.Decline decline -> store.savePending(simulation, after.pending());
             case Change.RemovePerson remove -> store.removePerson(simulation, remove.person());
-            case Change.SaveDocument save -> store.saveDocument(simulation, save.document().orElseGet(CompanyService::newId), save.changed());
+            case Change.SaveDocument save -> {
+                var id = added(save.document(), company.resources(), after.resources());
+                store.saveDocument(simulation, id, after.resources().get(id));
+            }
             case Change.RemoveDocument remove -> store.removeDocument(simulation, remove.removed());
         }
+        record(simulation, actor, change, company, after);
+    }
+
+    /** Writes to the history in the same transaction, so a change and its entry are saved together or not at all. */
+    private void record(UUID simulation, String actor, Change change, Company before, Company after) {
+        var request = change.ask().flatMap(ask -> before.pending().stream()
+                .filter(r -> r.ask().equals(ask) && r.employee().equals(change instanceof Change.Approve a ? a.employee() : ((Change.Decline) change).employee())).findFirst());
+        var askedBy = request.map(Pending::requestedBy).filter(id -> !id.equals(actor));
+        // Taking back a request is not answering it for someone else.
+        var steppedInFor = request.filter(r -> !r.requestedBy().equals(actor) || change instanceof Change.Approve)
+                .map(r -> before.steppingInFor(actor, r.ask(), LocalDate.now())).orElse(List.of());
+        var event = new History.Source(actor, before.employees().get(actor).name(), askedBy,
+                askedBy.map(id -> before.employees().get(id).name()), steppedInFor);
+        for (var entry : History.between(before, after, request.isPresent() && request.get().requestedBy().equals(actor)))
+            store.addHistory(simulation, event, entry);
+    }
+
+    private static <T> String added(Optional<String> id, Map<String, T> before, Map<String, T> after) {
+        return id.orElseGet(() -> after.keySet().stream().filter(key -> !before.containsKey(key)).findFirst().orElseThrow());
+    }
+
+    private void saveRole(UUID simulation, String employee, RoleAssignment role, Company after) {
+        if (after.employees().get(employee).has(role)) store.assignRole(simulation, employee, role);
+        store.savePending(simulation, after.pending());
     }
 
     private void savePerson(UUID simulation, String id, Company after) {
         store.savePerson(simulation, id, after.employees().get(id));
-        store.saveJoinRequests(simulation, after.joinRequests());
+        store.savePending(simulation, after.pending());
     }
 
     private static String newId() { return UUID.randomUUID().toString(); }
@@ -92,9 +119,11 @@ public class CompanyService {
     /** Checks everything about a change and works out its effects. */
     private static Preview check(Company company, String actor, Change change) {
         var today = LocalDate.now();
-        boolean takesBack = change instanceof Change.DeclineJoin decline && company.joinRequest(decline.employee(), decline.joins())
-                .filter(request -> request.requestedBy().equals(actor)).isPresent();
-        if (!takesBack) require(company, actor, change.action(), change.assignedRole(), change.place());
+        boolean takesBack = change instanceof Change.Decline(var employee, var ask)
+                && company.request(employee, ask).filter(request -> request.requestedBy().equals(actor)).isPresent();
+        var assigned = change.assignedRoles(company);
+        for (var role : assigned) require(company, actor, change.action(), Optional.of(role), Optional.empty());
+        if (assigned.isEmpty() && !takesBack) require(company, actor, change.action(), Optional.empty(), change.ask());
         // Someone with limited rights cannot edit a document they cannot see, or learn from the refusal that it exists.
         change.document().ifPresent(id -> {
             if (!company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))
@@ -109,7 +138,7 @@ public class CompanyService {
         };
         if (concernsAdministrator && !company.isAdministrator(actor))
             throw new IllegalStateException("Only an administrator can add or remove an administrator");
-        var after = change.applyTo(company, actor, today);
+        var after = change.applyTo(company, new Change.Context(actor, today, Change.NEW));
         if (!after.hasAdministrator()) throw new IllegalStateException("The company needs at least one administrator");
         return Preview.of(change, company, after, actor, today);
     }
@@ -119,10 +148,13 @@ public class CompanyService {
         require(company, actor, action, Optional.empty(), Optional.empty());
     }
 
-    private static void require(Company company, String actor, String action, Optional<String> role, Optional<Place> place) {
-        var result = company.decide(Request.administer(actor, action, role, place, LocalDate.now()), Mode.EXPLAIN);
+    private static void require(Company company, String actor, String action, Optional<String> role, Optional<Ask> ask) {
+        var result = company.decide(Request.administer(actor, action, role, ask, LocalDate.now()), Mode.EXPLAIN);
         if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, role
-                .map(id -> "give out or take away the role " + company.roles().get(id).name())
-                .or(() -> place.map(p -> "approve new members of " + company.nameOf(p))).orElse(action.replace('_', ' ')), result);
+                .map(id -> "give out or take away the role " + company.roles().get(id))
+                .or(() -> ask.map(a -> switch (a) {
+                    case Place place -> "approve new members of " + company.nameOf(place);
+                    case RoleAssignment assignment -> "approve a new " + company.nameOf(assignment);
+                })).orElse(action.replace('_', ' ')), result);
     }
 }

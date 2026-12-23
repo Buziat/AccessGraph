@@ -53,7 +53,7 @@ class CompanyStoreTest {
     void delete() {
         store.delete(first);
         store.delete(second);
-        for (var table : List.of("departments", "users", "role_assignments", "role_delegations", "join_requests", "resources", "resource_projects",
+        for (var table : List.of("departments", "users", "role_assignments", "role_givers", "pending_requests", "history", "resources", "resource_projects",
                 "policies", "policy_attribute_dependencies")) {
             assertEquals(0, db.sql("SELECT count(*) FROM " + table + " WHERE simulation_id IN (:ids)")
                     .param("ids", List.of(first, second)).query(Integer.class).single());
@@ -216,14 +216,19 @@ class CompanyStoreTest {
         // Hana waits for two places, and Sally asked for one of them. Removing Sally removes her request.
         var waiting = expected.proposePerson("hana", new Employee("Hana", Set.of("hardware", "sales"), Set.of(), List.of(), Map.of()), "omar", SampleCompany.TODAY)
                 .proposePerson("hana", new Employee("Hana", Set.of("hardware"), Set.of("banana"), List.of(), Map.of()), "omar", SampleCompany.TODAY)
-                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of()), "sally", SampleCompany.TODAY);
-        assertEquals(3, waiting.joinRequests().size());
-        for (var id : List.of("hana", "omar")) store.savePerson(first, id, waiting.employees().get(id));
-        store.saveJoinRequests(first, waiting.joinRequests());
+                .proposePerson("omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi", "hermes"), sample.employees().get("omar").roles(), Map.of(), Set.of("lead", "hr")), "sally", SampleCompany.TODAY)
+                .proposeRole("hana", new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("kiwi")), "maya", SampleCompany.TODAY)
+                .proposeRole("hana", new RoleAssignment("hr", ScopeType.COMPANY, Optional.empty()), "maya", SampleCompany.TODAY);
+        assertEquals(5, waiting.pending().size());
+        for (var id : List.of("hana", "omar")) {
+            store.savePerson(first, id, waiting.employees().get(id));
+            store.saveGiving(first, id, waiting.employees().get(id).mayGive());
+        }
+        store.savePending(first, waiting.pending());
         assertEquals(waiting, load(first));
         store.removePerson(first, "sally");
         assertEquals(waiting.removePerson("sally"), load(first));
-        assertEquals(2, load(first).joinRequests().size());
+        assertEquals(4, load(first).pending().size());
         assertEquals(sample, load(second));
     }
 
@@ -285,12 +290,12 @@ class CompanyStoreTest {
         databaseRejects("INSERT INTO role_assignments (simulation_id, user_id, role_id) VALUES (:s, 'sally', 'software-engineer')");
 
         databaseRejects("UPDATE projects SET department_id = 'missing' WHERE simulation_id = :s");
-        databaseRejects("INSERT INTO role_delegations VALUES (:s, 'hr', 'administrator')");
-        databaseRejects("INSERT INTO role_delegations VALUES (:s, 'hr', 'missing')");
+        databaseRejects("INSERT INTO role_givers VALUES (:s, 'maya', 'administrator')");
+        databaseRejects("INSERT INTO role_givers VALUES (:s, 'maya', 'missing')");
 
-        databaseRejects("INSERT INTO join_requests VALUES (:s, 'hana', 'sales', 'kiwi', 'maya')");
-        databaseRejects("INSERT INTO join_requests VALUES (:s, 'hana', NULL, NULL, 'maya')");
-        databaseRejects("INSERT INTO join_requests VALUES (:s, 'hana', 'sales', NULL, 'maya'), (:s, 'hana', 'sales', NULL, 'omar')");
+        databaseRejects("INSERT INTO pending_requests VALUES (:s, 'hana', NULL, 'sales', 'kiwi', 'maya')");
+        databaseRejects("INSERT INTO pending_requests VALUES (:s, 'hana', NULL, NULL, NULL, 'maya')");
+        databaseRejects("INSERT INTO pending_requests VALUES (:s, 'hana', NULL, 'sales', NULL, 'maya'), (:s, 'hana', NULL, 'sales', NULL, 'omar')");
 
         // A department that exists only in the second simulation.
         db.sql("INSERT INTO departments (simulation_id, department_id, name) VALUES (:s, 'legal', 'Legal')")

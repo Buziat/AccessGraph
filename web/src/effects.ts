@@ -34,7 +34,8 @@ const named = (actions: string[], prefix: string) => actions.filter((a) => a.sta
 /** Says who has to approve. Any one of them is enough. */
 export const approval = (approvers: string[]) => (approvers.length > 0 ? list(approvers, 'or') : 'an administrator');
 
-function sentences(start: string, last: string, actions: string[], subject: string): string[] {
+/** Such as "Can now give out the role Lead". Without a start, only the rest. */
+export function sentences(start: string, last: string, actions: string[], subject = ''): string[] {
   const words = actions.filter((a) => !a.includes(':')).map((a) => VERBS[a] ?? a);
   const roles = named(actions, GIVE_ROLE);
   const places = named(actions, APPROVE);

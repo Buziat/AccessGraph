@@ -29,11 +29,8 @@ public final class SampleCompany {
             Map.of("banana", new Project("Banana", Optional.of("backend")),
                 "kiwi", new Project("Kiwi", Optional.of("backend")),
                 "hermes", new Project("Hermes", Optional.of("sales"))),
-            // Step 19. Until an administrator changes a list, only administrators give out roles.
-            Map.of("administrator", new Role("Administrator", Set.of()),
-                "hr", new Role("Human Resources", Set.of()),
-                "software-engineer", new Role("Software Engineer", Set.of()), "manager", new Role("Manager", Set.of()),
-                "lead", new Role("Lead", Set.of()), "contributor", new Role("Contributor", Set.of())),
+            Map.of("administrator", "Administrator", "hr", "Human Resources", "software-engineer", "Software Engineer",
+                "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
             // Bob's training record is missing. He can administer the company and still cannot read internal documents.
             Map.of("bob", new Employee("Bob", Set.of("operations"), Set.of(), List.of(
@@ -97,13 +94,13 @@ public final class SampleCompany {
                 new AnyItem(new Attribute("user.roles"), new And(List.of(
                     new Compare(new ItemField("role"), EQUAL, new Literal("hr")),
                     new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))),
-            // Step 18. Each role lists the roles its holders may give out. An administrator edits those lists.
-            new Rule("role-givers", "Some roles can give out other roles", Kind.GRANT, true, action(Company.ASSIGN_ROLES),
-                new AnyItem(new Attribute("user.roles"), new And(List.of(
-                    new Compare(new ItemField("role"), IN, new Attribute("request.role_givers")),
-                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))),
-            new Rule("in-charge", "The nearest manager or lead approves new members", Kind.GRANT, true, action(Company.APPROVE_MEMBERS),
-                new Compare(new Attribute("user.id"), IN, new Attribute("request.in_charge"))));
+            // Steps 18 and 20. Nobody but administrators starts with this right. Whoever has it can pass it on.
+            new Rule("role-givers", "People give out the roles they were trusted with", Kind.GRANT, true, action(Company.ASSIGN_ROLES),
+                new Compare(new Attribute("user.id"), IN, new Attribute("request.role_givers"))),
+            new Rule("in-charge", "The nearest manager or lead approves", Kind.GRANT, true, action(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES),
+                new Compare(new Attribute("user.id"), IN, new Attribute("request.in_charge"))),
+            new Rule("step-in", "Someone higher up can step in", Kind.GRANT, true, action(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES),
+                new Compare(new Attribute("user.id"), IN, new Attribute("request.higher_up"))));
     }
 
     private static Expression sensitivity(String level) {

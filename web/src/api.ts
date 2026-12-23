@@ -20,6 +20,8 @@ export type OwnerType = 'DEPARTMENT' | 'PROJECT' | 'EMPLOYEE';
 export type PersonDetails = {
   name: string;
   roles: RoleAssignment[] | null;
+  /** The roles this person may give out. */
+  mayGive: string[] | null;
   departments: string[] | null;
   projects: string[] | null;
   attributes: Record<string, unknown> | null;
@@ -32,18 +34,45 @@ export type DocumentDetails = {
   owner: string;
   projects: string[];
 };
-export type PlaceType = 'DEPARTMENT' | 'PROJECT';
-/** Waits for any one of the approvers, or for an administrator when there are none. */
-export type JoinRequest = {
+/** Waits for any one of the approvers, or for an administrator when there are none. Without a role, it is about joining. */
+export type PendingRequest = {
   employee: string;
-  name: string;
-  placeType: PlaceType;
-  place: string;
-  placeName: string;
+  role: string | null;
+  scopeType: ScopeType;
+  scope: string | null;
+  text: string;
   requestedBy: string;
   approvers: string[];
   canApprove: boolean;
+  /** This person can answer, although it is normally up to the approvers. */
+  steppingIn: boolean;
   canTakeBack: boolean;
+};
+export type Report = {
+  documents: { id: string; name: string }[];
+  people: {
+    id: string;
+    name: string;
+    roles: string[];
+    departments: string[];
+    projects: string[];
+    rights: string[];
+    /** One list of actions per document, in the same order. Empty means hidden. */
+    access: string[][];
+  }[];
+};
+export type HistoryEvent = {
+  at: string;
+  actor: string;
+  askedBy: string | null;
+  steppedInFor: string[];
+  kind: 'ROLE_GIVEN' | 'ROLE_TAKEN' | 'RIGHT_GIVEN' | 'RIGHT_TAKEN' | 'OTHER';
+  text: string;
+  person: string | null;
+  role: string | null;
+  scopeType: ScopeType | null;
+  scope: string | null;
+  inEffect: boolean;
 };
 /** The parts of the company that this person needs for administration. A part they may not use is null. */
 export type Company = {
@@ -58,15 +87,13 @@ export type Company = {
   policies: { id: string; name: string; kind: 'REQUIREMENT' | 'GRANT'; enabled: boolean }[] | null;
   /** The roles this person may give out. */
   assignableRoles: string[];
-  /** For each role, the roles its holders may give out. Leaves out the administrator role, which cannot be delegated. */
-  delegations: Record<string, string[]> | null;
   /** The requests this person can answer or made themselves. */
-  requests: JoinRequest[];
+  requests: PendingRequest[];
 };
 export type Change =
   | { type: 'move_department'; department: string; parent: string | null }
   | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
-  | { type: 'delegate_roles'; role: string; assignable: string[] }
+  | { type: 'set_giving'; employee: string; roles: string[] }
   | { type: 'enable_policy'; policy: string; enabled: boolean }
   | {
       type: 'save_person';
@@ -76,7 +103,7 @@ export type Change =
       projects: string[];
       attributes: Record<string, unknown>;
     }
-  | { type: 'approve_join' | 'decline_join'; employee: string; placeType: PlaceType; place: string }
+  | { type: 'approve' | 'decline'; employee: string; role: string | null; scopeType: ScopeType; scope: string | null }
   | { type: 'remove_person'; person: string }
   | {
       type: 'save_document';
@@ -98,10 +125,10 @@ export type Effect = {
   gained: string[];
   lost: string[];
 };
-/** Partial previews cover only documents that this person can see. Joining a waiting place needs approval first. */
+/** Partial previews cover only documents that this person can see. Whatever is waiting needs approval first. */
 export type Preview = {
   effects: Effect[];
-  waiting: { place: string; approvers: string[] }[];
+  waiting: { request: string; approvers: string[] }[];
   partial: boolean;
   token: string;
 };
@@ -158,6 +185,8 @@ export const getProfile = (id: string, viewAs: string) => send<Profile>('GET', `
 export const getPermissions = (id: string, viewAs: string) => send<string[]>('GET', `/${id}/permissions`, viewAs);
 export const getDocuments = (id: string, viewAs: string) => send<Doc[]>('GET', `/${id}/documents`, viewAs);
 export const getCompany = (id: string, viewAs: string) => send<Company>('GET', `/${id}/administration`, viewAs);
+export const getReport = (id: string, viewAs: string) => send<Report>('GET', `/${id}/access`, viewAs);
+export const getHistory = (id: string, viewAs: string) => send<HistoryEvent[]>('GET', `/${id}/history`, viewAs);
 export const previewChange = (id: string, viewAs: string, change: Change) =>
   send<Preview>('POST', `/${id}/changes/preview`, viewAs, change);
 export const confirmChange = (id: string, viewAs: string, change: Change, token: string) =>

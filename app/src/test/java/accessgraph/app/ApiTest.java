@@ -120,9 +120,9 @@ class ApiTest {
 
     @Test
     void theInterfaceFollowsThePerson() throws Exception {
-        assertEquals("[\"approve_members\",\"assign_roles\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
+        assertEquals("[\"approve_members\",\"approve_roles\",\"assign_roles\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
-        assertEquals("[\"approve_members\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"approve_members\",\"approve_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[]", send("GET", simulation + "/permissions", "hana", null).body().toString());
         // Empty brackets mean the document is visible and locked. The forecast is missing, not locked.
         assertEquals(List.of("api[read, approve]", "banana-plan[read, approve]", "handbook[read]", "hermes-budget[]",
@@ -272,7 +272,7 @@ class ApiTest {
         expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
-        assertEquals("[\"approve_members\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"approve_members\",\"approve_roles\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         assertEquals("[\"contributor\",\"hr\",\"lead\",\"manager\",\"software-engineer\"]",
                 send("GET", simulation + "/administration", "sally", null).body().get("assignableRoles").toString());
     }
@@ -288,54 +288,181 @@ class ApiTest {
                 + "\",\"departments\":[\"" + department + "\"],\"projects\":[\"hermes\"],\"attributes\":" + attributes + "}";
     }
 
-    private static String delegate(String role, String... assignable) {
-        return "{\"type\":\"delegate_roles\",\"role\":\"" + role + "\",\"assignable\":["
-                + String.join(",", Stream.of(assignable).map(id -> "\"" + id + "\"").toList()) + "]}";
+    private static String giving(String person, String... roles) {
+        return "{\"type\":\"set_giving\",\"employee\":\"" + person + "\",\"roles\":["
+                + String.join(",", Stream.of(roles).map(id -> "\"" + id + "\"").toList()) + "]}";
     }
 
-    private void letMayaGiveOut(String... roles) throws Exception { expectChange(204, "bob", delegate("hr", roles)); }
+    private void letMayaGiveOut(String... roles) throws Exception { expectChange(204, "bob", giving("maya", roles)); }
 
-    /** Step 18. The list limits what she gives to anyone, so an accomplice does not help. */
+    /** Steps 18 and 20. The right covers certain roles, and passing it on never adds one. */
     @Test
-    void rolesAreGivenOutOnlyFromTheList() throws Exception {
-        // Until Bob changes the list, she gives out nothing.
+    void theRightToGiveOutRolesOnlyShrinks() throws Exception {
         expectChange(403, "maya", role("assign_role", "omar", "contributor", "project", "kiwi"));
-        letMayaGiveOut("contributor", "software-engineer");
-        for (var person : List.of("maya", "omar")) {
-            for (var id : List.of("manager", "lead", "hr")) expectChange(403, "maya", role("assign_role", person, id, "company", null));
-            expectChange(204, "maya", role("assign_role", person, "contributor", "project", "kiwi"));
-            expectChange(204, "maya", role("remove_role", person, "contributor", "project", "kiwi"));
-        }
-        // Taking a role away follows the same list.
+        letMayaGiveOut("contributor", "lead");
+        for (var person : List.of("maya", "omar"))
+            for (var id : List.of("manager", "hr", "administrator")) expectChange(403, "maya", role("assign_role", person, id, "company", null));
         expectChange(403, "maya", role("remove_role", "omar", "manager", "department", "backend"));
         var refused = preview("maya", role("assign_role", "maya", "manager", "department", "engineering")).body();
         assertEquals("maya may not give out or take away the role Manager", refused.get("message").stringValue());
-        assertTrue(refused.get("explanation").toString().contains("\"name\":\"Some roles can give out other roles\",\"kind\":\"GRANT\",\"outcome\":\"FAILED\""));
-        assertEquals("[\"contributor\",\"software-engineer\"]", send("GET", simulation + "/administration", "maya", null).body().get("assignableRoles").toString());
-        assertTrue(send("GET", simulation + "/administration", "maya", null).body().get("delegations").isNull());
+        assertTrue(refused.get("explanation").toString().contains("\"name\":\"People give out the roles they were trusted with\",\"kind\":\"GRANT\",\"outcome\":\"FAILED\""));
+        assertEquals("[\"contributor\",\"lead\"]", send("GET", simulation + "/administration", "maya", null).body().get("assignableRoles").toString());
 
-        // She cannot extend her own list, and nobody can put the administrator role on one.
-        expectChange(403, "maya", delegate("hr", "manager"));
-        expectChange(400, "bob", delegate("hr", "administrator"));
-        expectChange(400, "bob", delegate("hr", "missing"));
-        expectChange(400, "bob", delegate("missing", "lead"));
+        // The chain from Step 19. She cannot give Omar, or herself, more than she has.
+        expectChange(403, "maya", giving("omar", "lead", "manager"));
+        expectChange(403, "maya", giving("maya", "contributor", "lead", "manager"));
+        expectChange(403, "maya", giving("omar", "administrator"));
+        expectChange(204, "maya", giving("omar", "lead"));
+        expectChange(400, "maya", giving("omar", "lead"));
+        // Editing his other details keeps the right, and does not claim otherwise.
+        expectChange(204, "maya", person("omar", "Omar", "backend", "{\"training_completed\":true}"));
+        assertEquals(List.of(), history("Stopped"));
+        expectChange(403, "omar", giving("hana", "lead", "contributor"));
+        expectChange(204, "omar", giving("hana", "lead"));
+        // Holding Lead brings no right to give anything out.
+        expectChange(204, "bob", role("assign_role", "henry", "lead", "company", null));
+        expectChange(403, "henry", role("assign_role", "henry", "contributor", "project", "kiwi"));
+        // She cannot take away a right to a role that is not hers to give.
+        expectChange(204, "bob", giving("omar", "lead", "manager"));
+        expectChange(403, "maya", giving("omar", "lead"));
+        expectChange(204, "maya", giving("omar", "manager"));
+        expectChange(204, "maya", giving("omar", "manager", "lead"));
 
-        // Bob sees exactly what the list changes. It takes effect at once, in both directions.
-        var effects = preview("bob", delegate("hr", "contributor", "manager")).body().get("effects");
-        assertEquals(1, effects.size());
-        assertEquals("[\"assign_role:Manager\"]", effects.get(0).get("gained").toString());
-        assertEquals("[\"assign_role:Software Engineer\"]", effects.get(0).get("lost").toString());
-        letMayaGiveOut("contributor", "manager");
-        var change = role("assign_role", "omar", "manager", "department", "sales");
-        var token = preview("maya", change).body().get("token").stringValue();
+        // Step 20, answer 2. Bob takes it from Maya. Those she passed it to keep it until he takes it from them.
+        var assign = role("assign_role", "henry", "lead", "project", "kiwi");
+        var token = preview("maya", assign).body().get("token").stringValue();
         letMayaGiveOut();
-        assertEquals(403, confirm("maya", change, token).status());
+        assertEquals(403, confirm("maya", assign, token).status());
         assertEquals("[\"edit_people\"]", send("GET", simulation + "/permissions", "maya", null).body().toString());
+        expectChange(204, "omar", assign);
+        expectChange(204, "bob", giving("omar"));
+        expectChange(403, "omar", role("remove_role", "henry", "lead", "project", "kiwi"));
 
-        // The list belongs to the company-wide role. Holding it for one department does not count.
-        letMayaGiveOut("contributor");
-        expectChange(204, "bob", role("assign_role", "hana", "hr", "department", "hardware"));
-        expectChange(403, "hana", role("assign_role", "hana", "contributor", "project", "kiwi"));
+        expectChange(400, "bob", giving("maya", "administrator"));
+        expectChange(400, "bob", giving("maya", "missing"));
+        expectChange(400, "bob", giving("nobody", "lead"));
+        var effects = preview("bob", giving("maya", "manager")).body().get("effects");
+        assertEquals("[\"assign_role:Manager\"]", effects.get(0).get("gained").toString());
+    }
+
+    /** Step 20, answer 1. Nobody chooses their own replacement. */
+    @Test
+    void rolesAreApprovedOneLevelAbove() throws Exception {
+        letMayaGiveOut("manager", "lead", "contributor");
+        expectChange(204, "maya", role("assign_role", "hana", "manager", "department", "backend"));
+        expectChange(204, "maya", role("assign_role", "hana", "lead", "project", "kiwi"));
+        expectChange(204, "maya", role("assign_role", "hana", "contributor", "project", "banana"));
+        expectChange(204, "maya", role("assign_role", "maya", "manager", "department", "engineering"));
+        expectChange(204, "maya", role("assign_role", "hana", "contributor", "company", null));
+        expectChange(400, "maya", role("assign_role", "hana", "contributor", "company", null));
+        assertEquals(List.of("Hana as Contributor across the company []", "Hana as Contributor of Banana [\"Sally\"]", "Hana as Lead of Kiwi [\"Omar\"]",
+                "Hana as Manager of Backend [\"Sally\"]", "Maya as Manager of Engineering []"), requests("maya"));
+        assertEquals("[]", send("GET", simulation + "/profile", "hana", null).body().get("roles").toString());
+        // Omar manages Backend. He is asked about Kiwi, may step in for Banana, and has no say about his own position.
+        assertEquals(List.of("Hana as Lead of Kiwi [\"Omar\"]*", "Hana as Contributor of Banana [\"Sally\"]~"), requests("omar"));
+        assertEquals(List.of("Hana as Contributor of Banana [\"Sally\"]*", "Hana as Manager of Backend [\"Sally\"]*", "Hana as Lead of Kiwi [\"Omar\"]~"), requests("sally"));
+        for (var other : List.of("omar", "maya", "hana")) expectChange(403, other, answer("approve", "hana", "manager", "department", "backend"));
+        for (var other : List.of("sally", "maya")) expectChange(403, other, answer("approve", "maya", "manager", "department", "engineering"));
+        expectChange(204, "sally", answer("approve", "hana", "manager", "department", "backend"));
+        assertTrue(documents("hana").contains("api[read, approve]"));
+
+        // With the right to give it out, someone above needs nobody else. On her own level she does.
+        expectChange(204, "bob", giving("sally", "manager"));
+        expectChange(204, "sally", role("assign_role", "omar", "manager", "department", "hardware"));
+        expectChange(204, "sally", role("assign_role", "omar", "manager", "department", "engineering"));
+        assertTrue(send("GET", simulation + "/profile", "omar", null).body().get("roles").toString().contains("Hardware"));
+        assertTrue(requests("sally").contains("Omar as Manager of Engineering []"));
+        // Taking a role away needs nobody, so that it can be quick.
+        expectChange(204, "sally", role("remove_role", "omar", "manager", "department", "hardware"));
+    }
+
+    private List<String> history(String filter) throws Exception {
+        var found = new ArrayList<String>();
+        for (var e : send("GET", simulation + "/history", "bob", null).body()) {
+            var line = e.get("text").stringValue() + " / " + e.get("actor").stringValue()
+                    + (e.get("askedBy").isNull() ? "" : " for " + e.get("askedBy").stringValue())
+                    + (e.get("steppedInFor").isEmpty() ? "" : " instead of " + e.get("steppedInFor").get(0).stringValue())
+                    + (e.get("inEffect").booleanValue() ? " *" : "");
+            if (line.contains(filter)) found.add(line);
+        }
+        return found;
+    }
+
+    /** Step 20. The trail Bob follows after taking a right away from someone. */
+    @Test
+    void theHistoryShowsWhoGaveWhat() throws Exception {
+        for (var path : List.of("/history", "/access")) for (var other : List.of("maya", "sally", "hana")) expect(403, "GET", path, other, null);
+        letMayaGiveOut("lead", "contributor");
+        expectChange(204, "maya", giving("omar", "lead"));
+        expectChange(204, "maya", role("assign_role", "hana", "lead", "project", "kiwi"));
+        expectChange(204, "maya", role("assign_role", "henry", "contributor", "project", "kiwi"));
+        // Omar is away, so Sally steps in for one. That puts Hana in charge of Kiwi, and Bob answers the other instead of her.
+        expectChange(204, "sally", answer("approve", "hana", "lead", "project", "kiwi"));
+        expectChange(204, "bob", answer("decline", "henry", "contributor", "project", "kiwi"));
+        letMayaGiveOut();
+        assertEquals(List.of(
+                "Stopped Maya from giving out the role Lead / Bob", "Stopped Maya from giving out the role Contributor / Bob",
+                "Declined the request for Henry as Contributor of Kiwi / Bob for Maya instead of Hana",
+                "Made Hana Lead of Kiwi / Sally for Maya instead of Omar *",
+                "Asked for Henry as Contributor of Kiwi / Maya", "Asked for Hana as Lead of Kiwi / Maya",
+                "Let Omar give out the role Lead / Maya *",
+                "Let Maya give out the role Lead / Bob", "Let Maya give out the role Contributor / Bob"), history(""));
+
+        // Undoing what she did. Giving the role again later leaves only the new entry in effect.
+        expectChange(204, "bob", giving("omar"));
+        expectChange(204, "bob", role("remove_role", "hana", "lead", "project", "kiwi"));
+        assertEquals(List.of(), history("*"));
+        expectChange(204, "bob", role("assign_role", "hana", "lead", "project", "kiwi"));
+        assertEquals(List.of("Made Hana Lead of Kiwi / Bob *"), history("*"));
+
+        // An entry survives the person it mentions. A refused or unconfirmed change leaves none.
+        int size = history("").size();
+        preview("bob", "{\"type\":\"remove_person\",\"person\":\"hana\"}");
+        expectChange(403, "hana", move("backend", "sales"));
+        assertEquals(409, confirm("bob", move("backend", "sales"), "guess").status());
+        assertEquals(size, history("").size());
+        expectChange(204, "bob", "{\"type\":\"remove_person\",\"person\":\"hana\"}");
+        assertEquals("Removed Hana / Bob", history("").getFirst());
+        assertTrue(history("").contains("Made Hana Lead of Kiwi / Bob"));
+        expect(204, "POST", "/reset", null, null);
+        assertEquals(List.of(), history(""));
+    }
+
+    @Test
+    void everyKindOfChangeIsRecorded() throws Exception {
+        expectChange(204, "bob", move("backend", "operations"));
+        expectChange(204, "bob", policy("training", BLOCK_EVERYTHING));
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");
+        expectChange(204, "bob", person(null, "Zoë", "sales", "{\"training_completed\":true}"));
+        expectChange(204, "bob", person("henry", "Hank", "backend", "{}"));
+        expectChange(204, "maya", person("omar", "Omar", "backend", "{\"training_completed\":true}"));
+        expectChange(204, "maya", answer("decline", "omar", null, "project", "hermes"));
+        expectChange(204, "bob", document(null, "Notes", "public"));
+        expectChange(204, "bob", document("handbook", "Employee Handbook", "internal"));
+        expectChange(204, "bob", "{\"type\":\"remove_document\",\"document\":\"api\"}");
+        assertEquals(List.of("Removed the document API Design / Bob",
+                "Changed the document Employee Handbook: type from manual to plan, sensitivity from public to internal / Bob",
+                "Added the document Notes / Bob", "Took back the request for Omar joining Hermes / Maya", "Asked for Omar joining Hermes / Maya",
+                "Took Omar out of Kiwi / Maya", "Took Hank out of Sales / Bob", "Added Hank to Backend / Bob", "Renamed Henry to Hank / Bob",
+                "Changed “Training completed” for Zoë from no record to yes / Bob", "Added Zoë to Hermes / Bob", "Added Zoë to Sales / Bob", "Added Zoë / Bob",
+                "Turned off the policy “Restricted documents need project membership” / Bob", "Changed the policy “Everyone needs training” / Bob",
+                "Moved Backend under Operations / Bob"), history(""));
+    }
+
+    /** The overview must agree with what each person sees for themselves. */
+    @Test
+    void theOverviewMatchesEachPersonsOwnView() throws Exception {
+        var report = send("GET", simulation + "/access", "bob", null).body();
+        assertEquals(6, report.get("people").size());
+        for (var person : report.get("people")) {
+            var found = new ArrayList<String>();
+            for (int i = 0; i < report.get("documents").size(); i++) {
+                var actions = new ArrayList<String>();
+                for (var action : person.get("access").get(i)) actions.add(action.stringValue());
+                if (actions.remove("discover")) found.add(report.get("documents").get(i).get("id").stringValue() + actions);
+            }
+            assertEquals(documents(person.get("id").stringValue()), found);
+        }
     }
 
     /** Step 17. Maya may assign roles and may not inspect access. */
@@ -362,6 +489,9 @@ class ApiTest {
         assertEquals(3, preview("bob", change).body().get("effects").size());
         assertEquals(partial, preview("maya", change).body());
         assertEquals(204, confirm("maya", change, partial.get("token").stringValue()).status());
+        // Nobody manages anything above Sales, so only Bob can approve its manager.
+        assertEquals(List.of("Omar as Manager of Sales []"), requests("maya"));
+        expectChange(204, "bob", answer("approve", "omar", "manager", "department", "sales"));
         // Project Hermes owns the plan, so managing Sales shows it to him and does not open it.
         assertTrue(documents("omar").contains("hermes-plan[]"));
 
@@ -437,7 +567,7 @@ class ApiTest {
         letMayaGiveOut("lead");
         assertEquals("[]", preview("maya", role("assign_role", "henry", "lead", "project", "hermes")).body().get("effects").toString());
         assertEquals("[]", preview("bob", role("assign_role", "henry", "lead", "project", "hermes")).body().get("effects").toString());
-        expectChange(204, "maya", role("assign_role", "henry", "lead", "project", "hermes"));
+        expectChange(204, "bob", role("assign_role", "henry", "lead", "project", "hermes"));
         assertTrue(documents("henry").contains("hermes-plan[]"));
         expectChange(204, "maya", person("henry", "Henry", "sales", "{\"training_completed\":true}"));
         assertTrue(documents("henry").contains("hermes-plan[read, approve]"));
@@ -476,16 +606,18 @@ class ApiTest {
                 + ",\"projects\":" + projects + ",\"attributes\":{\"training_completed\":true}}";
     }
 
-    private static String answer(String type, String person, String placeType, String place) {
-        return "{\"type\":\"" + type + "\",\"employee\":\"" + person + "\",\"placeType\":\"" + placeType + "\",\"place\":\"" + place + "\"}";
+    /** Without a role, the request is about joining. */
+    private static String answer(String type, String person, String role, String scopeType, String scope) {
+        return "{\"type\":\"" + type + "\",\"employee\":\"" + person + "\"" + (role == null ? "" : ",\"role\":\"" + role + "\"")
+                + ",\"scopeType\":\"" + scopeType + "\",\"scope\":\"" + scope + "\"}";
     }
 
-    /** What each person sees waiting, with a star when they can approve it. */
+    /** What each person sees waiting. A star means it is theirs to answer, and a wave that they could step in. */
     private List<String> requests(String viewAs) throws Exception {
         var found = new ArrayList<String>();
         for (var r : send("GET", simulation + "/administration", viewAs, null).body().get("requests"))
-            found.add(r.get("name").stringValue() + " " + r.get("placeName").stringValue() + " " + r.get("approvers")
-                    + (r.get("canApprove").booleanValue() ? "*" : ""));
+            found.add(r.get("text").stringValue() + " " + r.get("approvers")
+                    + (r.get("steppingIn").booleanValue() ? "~" : r.get("canApprove").booleanValue() ? "*" : ""));
         return found;
     }
 
@@ -496,40 +628,59 @@ class ApiTest {
         var shown = preview("maya", change).body();
         assertEquals("[]", shown.get("effects").toString());
         // Banana has a lead. Kiwi has none, so it falls to the manager of Backend, which runs it. Nobody manages Sales.
-        assertEquals("[{\"place\":\"Backend\",\"approvers\":[\"Omar\"]},{\"place\":\"Banana\",\"approvers\":[\"Sally\"]},"
-                + "{\"place\":\"Hermes\",\"approvers\":[]},{\"place\":\"Kiwi\",\"approvers\":[\"Omar\"]}]", shown.get("waiting").toString());
+        assertEquals("[{\"request\":\"Maya joining Backend\",\"approvers\":[\"Omar\"]},{\"request\":\"Maya joining Banana\",\"approvers\":[\"Sally\"]},"
+                + "{\"request\":\"Maya joining Hermes\",\"approvers\":[]},{\"request\":\"Maya joining Kiwi\",\"approvers\":[\"Omar\"]}]", shown.get("waiting").toString());
         expectChange(204, "maya", change);
         expectChange(204, "maya", change);
         assertEquals(List.of("handbook[read]"), documents("maya"));
-        assertEquals(List.of("Maya Backend [\"Omar\"]", "Maya Banana [\"Sally\"]", "Maya Hermes []", "Maya Kiwi [\"Omar\"]"), requests("maya"));
-        assertEquals(List.of("Maya Backend [\"Omar\"]*", "Maya Kiwi [\"Omar\"]*"), requests("omar"));
-        assertEquals(List.of("Maya Banana [\"Sally\"]*"), requests("sally"));
-        assertEquals(4, requests("bob").size());
+        assertEquals(List.of("Maya joining Backend [\"Omar\"]", "Maya joining Banana [\"Sally\"]", "Maya joining Hermes []", "Maya joining Kiwi [\"Omar\"]"), requests("maya"));
+        assertEquals(List.of("Maya joining Backend [\"Omar\"]*", "Maya joining Kiwi [\"Omar\"]*", "Maya joining Banana [\"Sally\"]~"), requests("omar"));
+        assertEquals(List.of("Maya joining Banana [\"Sally\"]*", "Maya joining Backend [\"Omar\"]~", "Maya joining Kiwi [\"Omar\"]~"), requests("sally"));
+        assertEquals(List.of("Maya joining Hermes []*", "Maya joining Backend [\"Omar\"]~", "Maya joining Banana [\"Sally\"]~", "Maya joining Kiwi [\"Omar\"]~"), requests("bob"));
         assertEquals("{}", send("GET", simulation + "/administration", "omar", null).body().get("people").toString());
 
-        // Neither the person who asked nor someone further up can approve.
-        for (var other : List.of("maya", "sally", "henry")) expectChange(403, other, answer("approve_join", "maya", "department", "backend"));
-        expectChange(403, "sally", answer("decline_join", "maya", "department", "backend"));
-        var refused = preview("sally", answer("approve_join", "maya", "department", "backend")).body();
-        assertEquals("sally may not approve new members of Backend", refused.get("message").stringValue());
-        assertTrue(refused.get("explanation").toString().contains("The nearest manager or lead approves new members"));
+        // Neither the person who asked nor someone outside that line can answer.
+        for (var other : List.of("maya", "henry", "hana")) expectChange(403, other, answer("approve", "maya", null, "department", "backend"));
+        expectChange(403, "hana", answer("decline", "maya", null, "department", "backend"));
+        var refused = preview("hana", answer("approve", "maya", null, "department", "backend")).body();
+        assertEquals("hana may not approve new members of Backend", refused.get("message").stringValue());
+        assertTrue(refused.get("explanation").toString().contains("The nearest manager or lead approves"));
 
         // Approving shows the effects first, like any other change. Then she is in.
-        var approve = answer("approve_join", "maya", "department", "backend");
+        var approve = answer("approve", "maya", null, "department", "backend");
         assertTrue(preview("omar", approve).body().get("effects").toString().contains("API Design"));
         expectChange(204, "omar", approve);
         assertTrue(documents("maya").contains("api[read]"));
         expectChange(409, "omar", approve);
         // Omar declines, Maya takes one back, and an administrator can always answer.
-        expectChange(204, "omar", answer("decline_join", "maya", "project", "kiwi"));
-        expectChange(204, "maya", answer("decline_join", "maya", "project", "banana"));
-        expectChange(204, "bob", answer("approve_join", "maya", "project", "hermes"));
+        expectChange(204, "omar", answer("decline", "maya", null, "project", "kiwi"));
+        expectChange(204, "maya", answer("decline", "maya", null, "project", "banana"));
+        expectChange(204, "bob", answer("approve", "maya", null, "project", "hermes"));
         assertEquals(List.of(), requests("bob"));
         assertEquals(List.of("api[read]", "banana-plan[]", "handbook[read]", "hermes-budget[]", "hermes-plan[read]", "manual[read]", "prototype[]"), documents("maya"));
         // Leaving needs nobody.
         expectChange(204, "maya", joins("maya", "[\"operations\"]", "[]"));
         assertEquals(List.of("handbook[read]"), documents("maya"));
-        expectChange(400, "omar", answer("approve_join", "maya", "company", "backend"));
+        expectChange(400, "omar", answer("approve", "maya", null, "company", "backend"));
+    }
+
+    /** Step 20. Someone higher up can answer, but adding people directly still goes to the person whose answer it is. */
+    @Test
+    void steppingInIsPossibleAndTakesASecondStep() throws Exception {
+        expectChange(204, "bob", policy("sally-people", """
+                {"name": "Sally edits people", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_people"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "sally"}}}"""));
+        expectChange(204, "sally", joins("maya", "[\"operations\",\"backend\",\"hardware\"]", "[]"));
+        // Nobody manages Hardware, so that was hers to decide. Backend is Omar's.
+        assertEquals("[\"Hardware\",\"Operations\"]", send("GET", simulation + "/profile", "maya", null).body().get("departments").toString());
+        assertEquals(List.of("Maya joining Backend [\"Omar\"]*"), requests("omar"));
+        expectChange(204, "sally", answer("approve", "maya", null, "department", "backend"));
+        assertEquals("Added Maya to Backend / Sally instead of Omar", history("").getFirst());
+        // An administrator can switch stepping in off.
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"step-in\",\"enabled\":false}");
+        expectChange(204, "maya", person(null, "Zoë", "backend", "{}"));
+        assertEquals(List.of(), requests("sally"));
     }
 
     @Test
@@ -539,16 +690,16 @@ class ApiTest {
         assertEquals("[]", send("GET", simulation + "/profile", "maya", null).body().get("departments").toString());
         // Without Omar, the nearest manager is Sally, two levels up. Without her training, only Bob is left.
         expectChange(204, "bob", role("remove_role", "omar", "manager", "department", "backend"));
-        assertEquals(List.of("Maya Backend [\"Sally\"]*"), requests("sally"));
+        assertEquals(List.of("Maya joining Backend [\"Sally\"]*"), requests("sally"));
         expectChange(204, "maya", "{\"type\":\"save_person\",\"person\":\"sally\",\"name\":\"Sally\",\"departments\":[\"engineering\"],"
                 + "\"projects\":[\"banana\",\"hermes\"],\"attributes\":{}}");
-        assertEquals(List.of("Maya Backend []"), requests("maya"));
-        expectChange(403, "sally", answer("approve_join", "maya", "department", "backend"));
+        assertEquals(List.of("Maya joining Backend []"), requests("maya"));
+        expectChange(403, "sally", answer("approve", "maya", null, "department", "backend"));
         // Bob adds her himself, which settles the request. Someone new can also wait, and removing them removes the request.
         expectChange(204, "bob", joins("maya", "[\"backend\"]", "[]"));
         assertEquals(List.of(), requests("bob"));
         expectChange(204, "maya", person(null, "Zoë", "backend", "{}"));
-        assertEquals(List.of("Zoë Backend []*", "Zoë Hermes []*"), requests("bob"));
+        assertEquals(List.of("Zoë joining Backend []*", "Zoë joining Hermes []*"), requests("bob"));
         for (var p : send("GET", simulation + "/people", null, null).body())
             if (p.get("name").stringValue().equals("Zoë")) expectChange(204, "maya", "{\"type\":\"remove_person\",\"person\":\"" + p.get("id").stringValue() + "\"}");
         assertEquals(List.of(), requests("bob"));
@@ -561,6 +712,8 @@ class ApiTest {
         for (var e : shown.get("effects")) effects.add(e.get("name").stringValue() + " " + e.get("documentName") + " +" + e.get("gained") + " -" + e.get("lost"));
         assertEquals(List.of(
                 "Omar \"Engineering Manual\" +[] -[\"discover\",\"read\"]",
+                // She could step in there, and leads Banana herself.
+                "Sally null +[] -[\"approve_members:Backend\",\"approve_members:Kiwi\"]",
                 "Sally \"API Design\" +[] -[\"discover\",\"read\",\"approve\"]",
                 "Sally \"Kiwi Prototype\" +[] -[\"discover\"]"), effects);
         assertEquals("PERMIT", decision("sally", "sally", "approve", "api"));

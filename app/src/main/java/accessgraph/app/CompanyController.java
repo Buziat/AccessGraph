@@ -1,8 +1,10 @@
 package accessgraph.app;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -26,12 +28,14 @@ import tools.jackson.databind.JsonNode;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.AuthorizationEngine.Result;
+import accessgraph.company.AccessReport;
 import accessgraph.company.AttributeDefinition;
 import accessgraph.company.Change;
 import accessgraph.company.Company;
 import accessgraph.company.Company.*;
 import accessgraph.company.CompanyService;
 import accessgraph.company.CompanyStore;
+import accessgraph.company.History;
 import accessgraph.company.PolicyJson;
 import accessgraph.company.Preview;
 
@@ -55,20 +59,21 @@ public class CompanyController {
     public record AttributeView(String label, Object value) {}
     public record Profile(String name, List<String> departments, List<String> projects, List<RoleView> roles,
                           List<AttributeView> attributes) {}
-    /** The role is needed only for assigning roles, and the place only for approving members. */
-    public record Question(String employee, String action, String resource, String project, String role, Place place, Mode mode) {}
+    /** The role is needed only for assigning roles, the place for approving members and the assignment for approving roles. */
+    public record Question(String employee, String action, String resource, String project, String role, Place place,
+                           RoleAssignment assignment, Mode mode) {}
     /** The type says which change this is. A field that belongs to another type is an error. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes({
         @JsonSubTypes.Type(value = MoveBody.class, name = "move_department"),
         @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
         @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
-        @JsonSubTypes.Type(value = DelegateBody.class, name = "delegate_roles"),
+        @JsonSubTypes.Type(value = GivingBody.class, name = "set_giving"),
         @JsonSubTypes.Type(value = PolicyBody.class, name = "save_policy"),
         @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy"),
         @JsonSubTypes.Type(value = PersonBody.class, name = "save_person"),
-        @JsonSubTypes.Type(value = ApproveBody.class, name = "approve_join"),
-        @JsonSubTypes.Type(value = DeclineBody.class, name = "decline_join"),
+        @JsonSubTypes.Type(value = ApproveBody.class, name = "approve"),
+        @JsonSubTypes.Type(value = DeclineBody.class, name = "decline"),
         @JsonSubTypes.Type(value = RemovePersonBody.class, name = "remove_person"),
         @JsonSubTypes.Type(value = DocumentBody.class, name = "save_document"),
         @JsonSubTypes.Type(value = RemoveDocumentBody.class, name = "remove_document")})
@@ -89,11 +94,11 @@ public class CompanyController {
         public Change toChange() { return new Change.RemoveRole(employee, assignment(employee, role, scopeType, scope)); }
     }
 
-    /** The complete list of roles that holders of this role may give out. It replaces the current one. */
-    public record DelegateBody(String role, List<String> assignable) implements ChangeBody {
+    /** The complete list of roles that this person may give out. It replaces the current one. */
+    public record GivingBody(String employee, List<String> roles) implements ChangeBody {
         public Change toChange() {
-            needs(role, "role");
-            return new Change.DelegateRoles(role, ids(assignable, "assignable"));
+            needs(employee, "employee");
+            return new Change.SetGiving(employee, ids(roles, "roles"));
         }
     }
 
@@ -130,12 +135,13 @@ public class CompanyController {
         }
     }
 
-    public record ApproveBody(String employee, ScopeType placeType, String place) implements ChangeBody {
-        public Change toChange() { return new Change.ApproveJoin(employee, joins(employee, placeType, place)); }
+    /** Without a role, the request is about joining the scope. */
+    public record ApproveBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
+        public Change toChange() { return new Change.Approve(employee, ask(employee, role, scopeType, scope)); }
     }
 
-    public record DeclineBody(String employee, ScopeType placeType, String place) implements ChangeBody {
-        public Change toChange() { return new Change.DeclineJoin(employee, joins(employee, placeType, place)); }
+    public record DeclineBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
+        public Change toChange() { return new Change.Decline(employee, ask(employee, role, scopeType, scope)); }
     }
 
     public record RemovePersonBody(String person) implements ChangeBody {
@@ -169,23 +175,26 @@ public class CompanyController {
     public record Confirmation(ChangeBody change, String token) {}
     /**
      * A request that this person can answer or made themselves. It waits for any one of the approvers, or for an
-     * administrator when there are none.
+     * administrator when there are none. Someone who is not an approver and can answer anyway would be stepping in.
      */
-    public record JoinView(String employee, String name, ScopeType placeType, String place, String placeName, String requestedBy,
-                           List<String> approvers, boolean canApprove, boolean canTakeBack) {}
+    public record PendingView(String employee, String role, ScopeType scopeType, String scope, String text, String requestedBy,
+                              List<String> approvers, boolean canApprove, boolean steppingIn, boolean canTakeBack) {}
+    /** An entry about a role or a right is in effect until that role or right is taken away. Only the latest one counts. */
+    public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
+                            String person, String role, ScopeType scopeType, String scope, boolean inEffect) {}
     public record PolicyView(String id, String name, Kind kind, boolean enabled) {}
-    /** Roles need the right to assign them. Everything after them needs the right to edit people. */
-    public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> departments, Set<String> projects,
+    /** The roles, and the ones they may give out, need the right to assign roles. The rest needs the right to edit people. */
+    public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> mayGive, Set<String> departments, Set<String> projects,
                                 Map<String, Object> attributes) {}
     /**
      * What the administration screens need. A part is null when this person may not use it.
-     * Assignable roles are the ones this person may give out. Delegations say the same for the holders of each role.
+     * Assignable roles are the ones this person may give out.
      */
     public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
-                                 List<PolicyView> policies, List<String> assignableRoles, Map<String, Set<String>> delegations,
-                                 List<JoinView> requests) {}
+                                 List<PolicyView> policies, List<String> assignableRoles,
+                                 List<PendingView> requests) {}
     public record Problem(String message, Result explanation) {}
 
     private final CompanyStore store;
@@ -228,7 +237,7 @@ public class CompanyController {
         return new Profile(person.name(),
                 person.departments().stream().map(id -> company.departments().get(id).name()).sorted().toList(),
                 person.projects().stream().map(id -> company.projects().get(id).name()).sorted().toList(),
-                person.roles().stream().map(role -> new RoleView(company.roles().get(role.role()).name(), switch (role.type()) {
+                person.roles().stream().map(role -> new RoleView(company.roles().get(role.role()), switch (role.type()) {
                     case COMPANY -> null;
                     case DEPARTMENT -> company.departments().get(role.scope().orElseThrow()).name();
                     case PROJECT -> company.projects().get(role.scope().orElseThrow()).name();
@@ -265,7 +274,7 @@ public class CompanyController {
             throw new IllegalArgumentException("Unknown id " + question.resource());
         return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
                 Optional.ofNullable(question.project()), Optional.ofNullable(question.role()),
-                Optional.ofNullable(question.place()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
+                Optional.<Ask>ofNullable(question.place()).or(() -> Optional.ofNullable(question.assignment())), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
     }
 
     /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
@@ -278,31 +287,58 @@ public class CompanyController {
         if (allowed.isEmpty()) CompanyService.require(company, actor, "inspect_access");
         boolean roles = allowed.contains("assign_roles"), people = allowed.contains("edit_people");
         var details = new TreeMap<String, PersonDetails>();
-        company.employees().forEach((id, e) -> details.put(id, new PersonDetails(e.name(), roles ? e.roles() : null,
+        company.employees().forEach((id, e) -> details.put(id, new PersonDetails(e.name(), roles ? e.roles() : null, roles ? e.mayGive() : null,
                 people ? e.departments() : null, people ? e.projects() : null, people ? e.custom() : null)));
         var documents = new TreeMap<>(company.resources());
         documents.keySet().removeIf(id -> !allowed.contains("inspect_access") && !company.canSee(actor, id, today));
-        boolean policies = allowed.contains("edit_policies");
-        var names = new TreeMap<String, String>();
-        var delegations = new TreeMap<String, Set<String>>();
-        company.roles().forEach((id, role) -> {
-            names.put(id, role.name());
-            if (!id.equals(Company.ADMINISTRATOR)) delegations.put(id, role.assignable());
-        });
-        var requests = company.joinRequests().stream().map(r -> new JoinView(r.employee(), company.employees().get(r.employee()).name(),
-                        r.place().type(), r.place().id(), company.nameOf(r.place()), company.employees().get(r.requestedBy()).name(),
-                        company.approvers(r.place(), today).stream().map(id -> company.employees().get(id).name()).toList(),
-                        company.mayApprove(actor, r.place(), today), r.requestedBy().equals(actor)))
-                .filter(r -> r.canApprove() || r.canTakeBack())
-                .sorted(Comparator.comparing(JoinView::name).thenComparing(JoinView::placeName).thenComparing(JoinView::employee)).toList();
+        var requests = company.pending().stream().map(r -> view(company, actor, r, today)).filter(r -> r.canApprove() || r.canTakeBack())
+                .sorted(Comparator.comparing(PendingView::steppingIn).thenComparing(PendingView::text).thenComparing(PendingView::employee)).toList();
         // Someone who only answers requests needs none of the lists that fill the forms.
-        if (allowed.equals(List.of(Company.APPROVE_MEMBERS))) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
-                null, null, List.of(), List.of(), null, List.of(), null, requests);
-        return new Administration(company.departments(), company.projects(), names, details,
+        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
+                null, null, List.of(), List.of(), null, List.of(), requests);
+        return new Administration(company.departments(), company.projects(), company.roles(), details,
                 people ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
-                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
+                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !allowed.contains("edit_policies") ? null
                         : company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(), r.enabled())).toList(),
-                company.assignableRoles(actor, today), policies ? delegations : null, requests);
+                company.assignableRoles(actor, today), requests);
+    }
+
+    private static PendingView view(Company company, String actor, Pending request, LocalDate date) {
+        var approvers = company.approvers(request.ask(), date);
+        boolean canApprove = company.mayApprove(actor, request.ask(), date);
+        var role = request.ask() instanceof RoleAssignment r ? r : null;
+        var place = request.ask() instanceof Place p ? p : null;
+        return new PendingView(request.employee(), role == null ? null : role.role(), role == null ? place.type() : role.type(),
+                role == null ? place.id() : role.scope().orElse(null), company.describe(request), company.employees().get(request.requestedBy()).name(),
+                approvers.stream().map(id -> company.employees().get(id).name()).toList(), canApprove,
+                canApprove && !approvers.isEmpty() && !approvers.contains(actor), request.requestedBy().equals(actor));
+    }
+
+    /** Everyone's roles, rights and access. */
+    @GetMapping("/{simulation}/access")
+    AccessReport access(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
+        var company = store.load(simulation);
+        CompanyService.require(company, actor, "inspect_access");
+        return AccessReport.of(company, LocalDate.now());
+    }
+
+    /** Every change since the company was started or reset, the latest first. */
+    @GetMapping("/{simulation}/history")
+    List<EventView> history(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
+        var company = store.load(simulation);
+        CompanyService.require(company, actor, "inspect_access");
+        var seen = new HashSet<List<Object>>();
+        return store.history(simulation).stream().map(event -> {
+            var entry = event.entry();
+            var role = entry.role().orElse(null);
+            var person = entry.person().map(company.employees()::get).orElse(null);
+            boolean given = entry.kind() == History.Kind.ROLE_GIVEN, right = entry.kind() == History.Kind.RIGHT_GIVEN;
+            boolean inEffect = person != null && (given && person.roles().contains(role) || right && person.mayGive().contains(role.role()))
+                    && seen.add(List.of(entry.kind(), entry.person().get(), role));
+            return new EventView(event.at(), event.source().actorName(), event.source().askedByName().orElse(null), event.source().steppedInFor(),
+                    entry.kind(), entry.text(), entry.person().orElse(null), role == null ? null : role.role(), role == null ? null : role.type(),
+                    role == null ? null : role.scope().orElse(null), inEffect);
+        }).toList();
     }
 
     /** Shows who would gain or lose access. Saves nothing. */
@@ -327,11 +363,12 @@ public class CompanyController {
         return new RoleAssignment(role, type, Optional.ofNullable(scope));
     }
 
-    private static Place joins(String employee, ScopeType type, String place) {
+    private static Ask ask(String employee, String role, ScopeType type, String scope) {
+        if (role != null) return assignment(employee, role, type, scope);
         needs(employee, "employee");
-        needs(type, "placeType");
-        needs(place, "place");
-        return new Place(type, place);
+        needs(type, "scopeType");
+        needs(scope, "scope");
+        return new Place(type, scope);
     }
 
     private static List<String> ids(List<String> values, String field) {

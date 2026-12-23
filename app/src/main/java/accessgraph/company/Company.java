@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import accessgraph.AuthorizationEngine;
@@ -27,9 +26,9 @@ import accessgraph.Facts;
  * One consistent snapshot of a fictional company. Turns a request into the facts that policies use.
  * Changes produce a new snapshot, so an earlier decision can always be replayed.
  */
-public record Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, Role> roles,
+public record Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                       Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
-                      Map<String, Resource> resources, List<Rule> rules, Set<JoinRequest> joinRequests) {
+                      Map<String, Resource> resources, List<Rule> rules, Set<Pending> pending) {
 
     /** Seeing that a document exists. Someone who can discover it and do nothing else sees it locked. */
     public static final String DISCOVER = "discover";
@@ -40,13 +39,17 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public static final String ASSIGN_ROLES = "assign_roles";
     /** Asked about one department or project at a time. */
     public static final String APPROVE_MEMBERS = "approve_members";
+    /** Asked about one role in one place at a time. */
+    public static final String APPROVE_ROLES = "approve_roles";
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
-            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, "edit_organization", "edit_people", "edit_documents", "inspect_access");
+            Set.of("edit_policies", ASSIGN_ROLES, APPROVE_MEMBERS, APPROVE_ROLES, "edit_organization", "edit_people", "edit_documents", "inspect_access");
     /** Fixed lists, so a misspelled type cannot slip past a requirement that names it. */
     public static final List<String> DOCUMENT_TYPES = List.of("budget", "design", "manual", "plan", "report");
     public static final List<String> SENSITIVITIES = List.of("public", "internal", "restricted");
     /** The role that the protected rule recognizes. It counts only when it applies to the whole company. */
     public static final String ADMINISTRATOR = "administrator";
+    /** The roles that put someone in charge of a department or project. */
+    private static final String MANAGER = "manager", LEAD = "lead";
 
     public enum ScopeType { COMPANY, DEPARTMENT, PROJECT }
     public enum OwnerType { EMPLOYEE, DEPARTMENT, PROJECT }
@@ -57,13 +60,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /** The department that runs the project, if there is one. People from other departments can still join. */
     public record Project(String name, Optional<String> department) {}
 
-    /** Lists the roles that its holders may give out. A policy decides what that list is worth. */
-    public record Role(String name, Set<String> assignable) {
-        public Role { assignable = Set.copyOf(assignable); }
-    }
+    /** Something that a person can be proposed for and that someone in charge has to approve. */
+    public sealed interface Ask permits Place, RoleAssignment {}
 
     /** Holds the role's id, so renaming a role cannot break a policy. Only a company-wide role has no scope. */
-    public record RoleAssignment(String role, ScopeType type, Optional<String> scope) {
+    public record RoleAssignment(String role, ScopeType type, Optional<String> scope) implements Ask {
         public RoleAssignment {
             if (scope.isPresent() == (type == ScopeType.COMPANY))
                 throw new IllegalArgumentException("Only department and project roles have a scope");
@@ -77,23 +78,50 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     }
 
     /** A department or project that people can join. */
-    public record Place(ScopeType type, String id) {
+    public record Place(ScopeType type, String id) implements Ask {
         public Place {
             if (type == ScopeType.COMPANY) throw new IllegalArgumentException("People join a department or a project");
         }
     }
 
-    /** Someone was proposed for a place, and nobody in charge of it has answered yet. It gives no access. */
-    public record JoinRequest(String employee, Place place, String requestedBy) {}
+    /** Nobody has answered this request yet. It gives no access. */
+    public record Pending(String employee, Ask ask, String requestedBy) {}
 
-    /** Lists direct memberships only. Custom attributes are the ones administrators define. */
+    /**
+     * Lists direct memberships only. Custom attributes are the ones administrators define.
+     * The roles in mayGive are the ones this person may give out, which is separate from holding them.
+     */
     public record Employee(String name, Set<String> departments, Set<String> projects,
-                           List<RoleAssignment> roles, Map<String, Object> custom) {
+                           List<RoleAssignment> roles, Map<String, Object> custom, Set<String> mayGive) {
+        /** Someone who may give out no roles. */
+        public Employee(String name, Set<String> departments, Set<String> projects, List<RoleAssignment> roles, Map<String, Object> custom) {
+            this(name, departments, projects, roles, custom, Set.of());
+        }
+
         public Employee {
             departments = Set.copyOf(departments);
             projects = Set.copyOf(projects);
             roles = List.copyOf(roles);
             custom = new Facts(custom).values();
+            mayGive = Set.copyOf(mayGive);
+        }
+
+        boolean has(Ask ask) {
+            return switch (ask) {
+                case Place place -> (place.type() == ScopeType.DEPARTMENT ? departments : projects).contains(place.id());
+                case RoleAssignment role -> roles.contains(role);
+            };
+        }
+
+        Employee with(Ask ask) {
+            var departments = new HashSet<>(this.departments);
+            var projects = new HashSet<>(this.projects);
+            var roles = new ArrayList<>(this.roles);
+            switch (ask) {
+                case Place place -> (place.type() == ScopeType.DEPARTMENT ? departments : projects).add(place.id());
+                case RoleAssignment role -> roles.add(role);
+            }
+            return new Employee(name, departments, projects, roles, custom, mayGive);
         }
     }
 
@@ -106,22 +134,22 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /**
      * A document action names a resource. An administrative action concerns the whole company and names none.
      * The project is present when someone acts on behalf of one project, such as approving for Banana.
-     * The role is present when the action is assigning roles, and the place when it is approving members.
+     * The role is present when the action is assigning roles, and the ask when it is approving something.
      */
     public record Request(String employee, String action, Optional<String> resource, Optional<String> project,
-                          Optional<String> role, Optional<Place> place, LocalDate date) {
+                          Optional<String> role, Optional<Ask> ask, LocalDate date) {
         public Request(String employee, String action, Optional<String> resource, Optional<String> project, LocalDate date) {
             this(employee, action, resource, project, Optional.empty(), Optional.empty(), date);
         }
 
         /** An administrative action. */
-        static Request administer(String employee, String action, Optional<String> role, Optional<Place> place, LocalDate date) {
-            return new Request(employee, action, Optional.empty(), Optional.empty(), role, place, date);
+        static Request administer(String employee, String action, Optional<String> role, Optional<Ask> ask, LocalDate date) {
+            return new Request(employee, action, Optional.empty(), Optional.empty(), role, ask, date);
         }
     }
 
-    /** A company where nobody is waiting to join anything. */
-    public Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, Role> roles,
+    /** A company where no request is waiting. */
+    public Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                    Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
                    Map<String, Resource> resources, List<Rule> rules) {
         this(departments, projects, roles, attributes, employees, resources, rules, Set.of());
@@ -135,21 +163,17 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         employees = Map.copyOf(employees);
         resources = Map.copyOf(resources);
         rules = List.copyOf(rules);
-        joinRequests = Set.copyOf(joinRequests);
+        pending = Set.copyOf(pending);
 
         for (var id : departments.keySet()) path(departments, id);
         for (var project : projects.values()) if (project.department().isPresent()) find(departments, project.department().get());
-        for (var role : roles.values()) for (var id : role.assignable()) {
-            find(roles, id);
-            if (id.equals(ADMINISTRATOR)) throw new IllegalArgumentException("Only an administrator can give out the administrator role");
-        }
         for (var employee : employees.values()) {
             for (var id : employee.departments()) find(departments, id);
             for (var id : employee.projects()) find(projects, id);
-            for (var role : employee.roles()) {
-                find(roles, role.role());
-                if (role.type() == ScopeType.DEPARTMENT) find(departments, role.scope().orElseThrow());
-                if (role.type() == ScopeType.PROJECT) find(projects, role.scope().orElseThrow());
+            for (var role : employee.roles()) checkExists(role, departments, projects, roles);
+            for (var id : employee.mayGive()) {
+                find(roles, id);
+                if (id.equals(ADMINISTRATOR)) throw new IllegalArgumentException("Only an administrator can give out the administrator role");
             }
             for (var entry : employee.custom().entrySet()) {
                 var definition = find(attributes, entry.getKey());
@@ -168,14 +192,24 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             for (var id : resource.projects()) find(projects, id);
         }
         for (var rule : rules) PolicyCheck.check(rule, attributes);
-        for (var request : joinRequests) {
+        for (var request : pending) {
             find(employees, request.requestedBy());
-            if (request.place().type() == ScopeType.DEPARTMENT) find(departments, request.place().id());
-            else find(projects, request.place().id());
-            if (belongsTo(find(employees, request.employee()), request.place())) throw new IllegalArgumentException("Already a member");
+            checkExists(request.ask(), departments, projects, roles);
+            if (find(employees, request.employee()).has(request.ask())) throw new IllegalArgumentException("Nothing to ask for");
         }
-        if (joinRequests.stream().map(r -> List.of(r.employee(), r.place())).distinct().count() < joinRequests.size())
+        if (pending.stream().map(r -> List.of(r.employee(), r.ask())).distinct().count() < pending.size())
             throw new IllegalArgumentException("Already requested");
+    }
+
+    private static void checkExists(Ask ask, Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles) {
+        switch (ask) {
+            case Place(var type, var id) when type == ScopeType.DEPARTMENT -> find(departments, id);
+            case Place(var type, var id) -> find(projects, id);
+            case RoleAssignment(var role, var type, var scope) -> {
+                find(roles, role);
+                scope.ifPresent(id -> checkExists(new Place(type, id), departments, projects, roles));
+            }
+        }
     }
 
     /**
@@ -205,8 +239,12 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             throw new IllegalArgumentException(request.action() + (forDocument ? " needs a document" : " does not take a document"));
         if (request.action().equals(ASSIGN_ROLES) != request.role().isPresent())
             throw new IllegalArgumentException(request.action() + (request.role().isPresent() ? " does not take a role" : " needs a role"));
-        if (request.action().equals(APPROVE_MEMBERS) != request.place().isPresent())
-            throw new IllegalArgumentException(request.action() + (request.place().isPresent() ? " does not take a place" : " needs a place"));
+        var expected = switch (request.action()) {
+            case APPROVE_MEMBERS -> request.ask().filter(Place.class::isInstance).isPresent();
+            case APPROVE_ROLES -> request.ask().filter(RoleAssignment.class::isInstance).isPresent();
+            default -> request.ask().isEmpty();
+        };
+        if (!expected) throw new IllegalArgumentException(request.action() + " was asked about the wrong thing");
         var facts = new HashMap<String, Object>();
 
         // Membership reaches up. Someone in Backend also belongs to Engineering.
@@ -223,9 +261,13 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         facts.put("request.date", request.date());
         request.role().ifPresent(role -> {
             find(roles, role);
-            facts.put("request.role_givers", roles.keySet().stream().filter(id -> roles.get(id).assignable().contains(role)).toList());
+            facts.put("request.role_givers", employees.keySet().stream().filter(id -> employees.get(id).mayGive().contains(role)).toList());
         });
-        request.place().ifPresent(place -> facts.put("request.in_charge", inCharge(place)));
+        request.ask().ifPresent(ask -> {
+            var levels = inCharge(ask);
+            facts.put("request.in_charge", levels.isEmpty() ? List.of() : levels.getFirst());
+            facts.put("request.higher_up", levels.stream().skip(1).flatMap(List::stream).distinct().toList());
+        });
         if (forDocument) documentFacts(request.resource().get(), request.project(), facts);
         else {
             if (request.project().isPresent()) throw new IllegalArgumentException(request.action() + " does not take a project");
@@ -284,10 +326,12 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 .anyMatch(action -> allowed(employee, action, resource, date).isPresent());
     }
 
-    /** For assigning roles, this means at least one role. For approving members, it means at least one place. */
+    /** For actions that concern one role or place at a time, this means at least one. */
     public boolean mayAdminister(String employee, String action, LocalDate date) {
         if (action.equals(ASSIGN_ROLES)) return !assignableRoles(employee, date).isEmpty();
-        if (action.equals(APPROVE_MEMBERS)) return !placesInCharge(employee, date).isEmpty();
+        if (action.equals(APPROVE_MEMBERS)) return !approvablePlaces(employee, date).isEmpty();
+        if (action.equals(APPROVE_ROLES)) return roles.keySet().stream().flatMap(role -> places().map(p -> new RoleAssignment(role, p.type(), Optional.of(p.id()))))
+                .anyMatch(role -> mayApprove(employee, role, date));
         return decide(new Request(employee, action, Optional.empty(), Optional.empty(), date), Mode.STANDARD).decision() == Decision.PERMIT;
     }
 
@@ -299,52 +343,97 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     }
 
     /**
-     * The nearest people in charge of a place. A project has its leads, and otherwise whoever is in charge of the
-     * department that runs it. A department has its managers, and otherwise those of the closest department above it
-     * that has any. Empty means that only an administrator is left.
+     * The people in charge, nearest level first. Levels without anyone are left out, and an empty list means that
+     * only an administrator is left.
+     *
+     * <p>A department has its managers, then those of each department above it. A project has its leads, then the
+     * managers of the department that runs it and of those above. Putting someone in charge of a place takes someone
+     * above that place, or the current manager would choose who replaces them. Any other role in a place belongs to
+     * the people in charge there. Nobody but an administrator covers the whole company.
      */
-    public List<String> inCharge(Place place) {
-        var departmentId = Optional.of(place.id());
-        if (place.type() == ScopeType.PROJECT) {
-            departmentId = find(projects, place.id()).department();
-            var leads = holders(new RoleAssignment("lead", ScopeType.PROJECT, Optional.of(place.id())));
-            if (!leads.isEmpty()) return leads;
-        }
-        if (departmentId.isEmpty()) return List.of();
-        for (var id : path(departments, departmentId.get())) {
-            var managers = holders(new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of(id)));
-            if (!managers.isEmpty()) return managers;
-        }
-        return List.of();
+    public List<List<String>> inCharge(Ask ask) {
+        return switch (ask) {
+            case Place place -> {
+                var levels = new ArrayList<List<String>>();
+                if (place.type() == ScopeType.PROJECT) levels.add(holders(new RoleAssignment(LEAD, ScopeType.PROJECT, Optional.of(place.id()))));
+                departmentsOver(place).forEach(id -> levels.add(holders(new RoleAssignment(MANAGER, ScopeType.DEPARTMENT, Optional.of(id)))));
+                levels.removeIf(List::isEmpty);
+                yield levels;
+            }
+            case RoleAssignment role when role.type() == ScopeType.COMPANY || role.role().equals(ADMINISTRATOR) -> List.of();
+            case RoleAssignment role -> {
+                var place = new Place(role.type(), role.scope().orElseThrow());
+                boolean leads = role.role().equals(MANAGER) || role.role().equals(LEAD) && role.type() == ScopeType.PROJECT;
+                if (!leads) yield inCharge(place);
+                var above = place.type() == ScopeType.DEPARTMENT ? find(departments, place.id()).parent() : find(projects, place.id()).department();
+                yield above.map(id -> inCharge(new Place(ScopeType.DEPARTMENT, id))).orElse(List.of());
+            }
+        };
+    }
+
+    private List<String> departmentsOver(Place place) {
+        if (place.type() == ScopeType.DEPARTMENT) return path(departments, place.id());
+        return find(projects, place.id()).department().map(id -> path(departments, id)).orElse(List.of());
     }
 
     private List<String> holders(RoleAssignment role) {
-        return employees.keySet().stream().filter(id -> employees.get(id).roles().contains(role)).sorted().toList();
+        return employees.keySet().stream().filter(id -> employees.get(id).has(role)).sorted().toList();
     }
 
-    public boolean mayApprove(String employee, Place place, LocalDate date) {
-        return decide(Request.administer(employee, APPROVE_MEMBERS, Optional.empty(), Optional.of(place), date), Mode.STANDARD)
+    /** Includes stepping in for someone nearer. */
+    public boolean mayApprove(String employee, Ask ask, LocalDate date) {
+        if (ask instanceof RoleAssignment role && role.role().equals(ADMINISTRATOR) && !isAdministrator(employee)) return false;
+        return decide(Request.administer(employee, approval(ask), Optional.empty(), Optional.of(ask), date), Mode.STANDARD)
                 .decision() == Decision.PERMIT;
     }
 
-    /** The people a request waits for. Someone in charge who may not approve, such as for missing training, is left out. */
-    public List<String> approvers(Place place, LocalDate date) {
-        return inCharge(place).stream().filter(id -> mayApprove(id, place, date)).toList();
+    static String approval(Ask ask) { return ask instanceof Place ? APPROVE_MEMBERS : APPROVE_ROLES; }
+
+    /**
+     * The people whose answer this normally is, which is the nearest level where anyone may approve. Someone who may not,
+     * such as for missing training, is passed over. Empty means that only an administrator is left.
+     */
+    public List<String> approvers(Ask ask, LocalDate date) {
+        return inCharge(ask).stream().map(level -> level.stream().filter(id -> mayApprove(id, ask, date)).toList())
+                .filter(level -> !level.isEmpty()).findFirst().orElse(List.of());
     }
 
-    /** Every place whose new members this person may approve. */
-    public List<Place> placesInCharge(String employee, LocalDate date) {
+    /** Whether this person needs nobody else. Someone who could only step in still has to ask first. */
+    private boolean decidesAlone(String actor, Ask ask, LocalDate date) {
+        return isAdministrator(actor) || approvers(ask, date).contains(actor);
+    }
+
+    /** The names of those whose answer it normally is, if this person would be answering instead of them. */
+    public List<String> steppingInFor(String actor, Ask ask, LocalDate date) {
+        var normal = approvers(ask, date);
+        return normal.contains(actor) ? List.of() : normal.stream().map(id -> employees.get(id).name()).toList();
+    }
+
+    /** Every place whose new members this person may approve, including by stepping in. */
+    public List<Place> approvablePlaces(String employee, LocalDate date) {
+        return places().filter(place -> mayApprove(employee, place, date)).toList();
+    }
+
+    private Stream<Place> places() {
         return Stream.concat(departments.keySet().stream().sorted().map(id -> new Place(ScopeType.DEPARTMENT, id)),
-                        projects.keySet().stream().sorted().map(id -> new Place(ScopeType.PROJECT, id)))
-                .filter(place -> mayApprove(employee, place, date)).toList();
+                projects.keySet().stream().sorted().map(id -> new Place(ScopeType.PROJECT, id)));
     }
 
     public String nameOf(Place place) {
         return place.type() == ScopeType.DEPARTMENT ? find(departments, place.id()).name() : find(projects, place.id()).name();
     }
 
-    private static boolean belongsTo(Employee person, Place place) {
-        return (place.type() == ScopeType.DEPARTMENT ? person.departments() : person.projects()).contains(place.id());
+    /** Such as "Manager of Backend". */
+    public String nameOf(RoleAssignment role) {
+        return find(roles, role.role()) + role.scope().map(id -> " of " + nameOf(new Place(role.type(), id))).orElse(" across the company");
+    }
+
+    /** Such as "Maya joining Backend" or "Hana as Manager of Backend". */
+    public String describe(Pending request) {
+        return find(employees, request.employee()).name() + switch (request.ask()) {
+            case Place place -> " joining " + nameOf(place);
+            case RoleAssignment role -> " as " + nameOf(role);
+        };
     }
 
     public boolean isAdministrator(String employee) {
@@ -353,87 +442,77 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
 
     public boolean hasAdministrator() { return employees.keySet().stream().anyMatch(this::isAdministrator); }
 
-    /** Replaces the list of roles that holders of this role may give out. */
-    public Company delegateRoles(String id, Set<String> assignable) {
-        var changed = new HashMap<>(roles);
-        changed.put(id, new Role(find(roles, id).name(), assignable));
-        return new Company(departments, projects, changed, attributes, employees, resources, rules, joinRequests);
+    /** Replaces the roles that this person may give out. */
+    public Company setGiving(String id, Set<String> mayGive) {
+        var p = find(employees, id);
+        return savePerson(id, new Employee(p.name(), p.departments(), p.projects(), p.roles(), p.custom(), mayGive));
     }
 
-    public Company assignRole(String employee, RoleAssignment role) {
-        var assigned = new ArrayList<>(find(employees, employee).roles());
-        if (assigned.contains(role)) throw new IllegalArgumentException("Already assigned");
-        assigned.add(role);
-        return withRoles(employee, assigned);
+    /** Gives the role at once if the actor needs nobody else. Otherwise it waits as a request. */
+    public Company proposeRole(String employee, RoleAssignment role, String actor, LocalDate date) {
+        if (find(employees, employee).has(role)) throw new IllegalArgumentException("Already assigned");
+        checkExists(role, departments, projects, roles);
+        return decidesAlone(actor, role, date) ? savePerson(employee, find(employees, employee).with(role))
+                : withPending(Stream.concat(pending.stream(), Stream.of(new Pending(employee, role, actor))).toList());
     }
 
     public Company removeRole(String employee, RoleAssignment role) {
         var remaining = new ArrayList<>(find(employees, employee).roles());
         if (!remaining.remove(role)) throw new IllegalArgumentException("Not assigned");
-        return withRoles(employee, remaining);
+        var p = employees.get(employee);
+        return savePerson(employee, new Employee(p.name(), p.departments(), p.projects(), remaining, p.custom(), p.mayGive()));
     }
 
-    private Company withRoles(String id, List<RoleAssignment> assigned) {
-        var before = find(employees, id);
-        return savePerson(id, new Employee(before.name(), before.departments(), before.projects(), assigned, before.custom()));
-    }
-
-    /** Adds the person, or replaces the one with this id. Joining a place settles any request for it. */
+    /** Adds the person, or replaces the one with this id. Requests for what they now have are settled. */
     public Company savePerson(String id, Employee person) {
         var changed = new HashMap<>(employees);
         changed.put(id, person);
         return new Company(departments, projects, roles, attributes, changed, resources, rules,
-                requests(r -> !r.employee().equals(id) || !belongsTo(person, r.place())));
+                pending.stream().filter(r -> !r.employee().equals(id) || !person.has(r.ask())).collect(Collectors.toSet()));
     }
 
     /**
-     * Saves the person as proposed, except for places that they would join without the actor being allowed to approve it.
+     * Saves the person as proposed, except for places that they would join and the actor cannot decide alone.
      * Those wait as requests. Leaving a place needs no approval.
      */
     public Company proposePerson(String id, Employee proposed, String actor, LocalDate date) {
         var before = Optional.ofNullable(employees.get(id));
         var waiting = Stream.concat(proposed.departments().stream().map(d -> new Place(ScopeType.DEPARTMENT, d)),
                         proposed.projects().stream().map(p -> new Place(ScopeType.PROJECT, p)))
-                .filter(place -> before.isEmpty() || !belongsTo(before.get(), place))
-                .filter(place -> !mayApprove(actor, place, date)).toList();
+                .filter(place -> before.isEmpty() || !before.get().has(place))
+                .filter(place -> !decidesAlone(actor, place, date)).toList();
         var departments = new HashSet<>(proposed.departments());
         var projects = new HashSet<>(proposed.projects());
         for (var place : waiting) (place.type() == ScopeType.DEPARTMENT ? departments : projects).remove(place.id());
-        var saved = savePerson(id, new Employee(proposed.name(), departments, projects, proposed.roles(), proposed.custom()));
-        var requests = new HashSet<>(saved.joinRequests);
-        for (var place : waiting) if (joinRequest(id, place).isEmpty()) requests.add(new JoinRequest(id, place, actor));
-        return saved.withRequests(requests);
+        var saved = savePerson(id, new Employee(proposed.name(), departments, projects, proposed.roles(), proposed.custom(), proposed.mayGive()));
+        return saved.withPending(Stream.concat(saved.pending.stream(), waiting.stream().filter(place -> request(id, place).isEmpty())
+                .map(place -> new Pending(id, place, actor))).toList());
     }
 
-    public Optional<JoinRequest> joinRequest(String employee, Place place) {
-        return joinRequests.stream().filter(r -> r.employee().equals(employee) && r.place().equals(place)).findFirst();
+    public Optional<Pending> request(String employee, Ask ask) {
+        return pending.stream().filter(r -> r.employee().equals(employee) && r.ask().equals(ask)).findFirst();
     }
 
-    /** The person joins, which also settles the request. */
-    public Company approveJoin(String employee, Place place) {
-        waiting(employee, place);
-        var person = find(employees, employee);
-        var departments = new HashSet<>(person.departments());
-        var projects = new HashSet<>(person.projects());
-        (place.type() == ScopeType.DEPARTMENT ? departments : projects).add(place.id());
-        return savePerson(employee, new Employee(person.name(), departments, projects, person.roles(), person.custom()));
+    /** The person gets what was asked for, which also settles the request. */
+    public Company approve(String employee, Ask ask) {
+        waiting(employee, ask);
+        return savePerson(employee, find(employees, employee).with(ask));
     }
 
-    public Company declineJoin(String employee, Place place) {
-        var declined = waiting(employee, place);
-        return withRequests(requests(r -> !r.equals(declined)));
+    public Company decline(String employee, Ask ask) {
+        var declined = waiting(employee, ask);
+        return withPending(pending.stream().filter(r -> !r.equals(declined)).toList());
     }
 
-    private JoinRequest waiting(String employee, Place place) {
-        return joinRequest(employee, place).orElseThrow(() -> new IllegalStateException("This request is no longer waiting"));
+    private Pending waiting(String employee, Ask ask) {
+        return request(employee, ask).orElseThrow(() -> new IllegalStateException("This request is no longer waiting"));
     }
 
-    private Set<JoinRequest> requests(Predicate<JoinRequest> kept) {
-        return joinRequests.stream().filter(kept).collect(Collectors.toSet());
-    }
-
-    private Company withRequests(Set<JoinRequest> changed) {
-        return new Company(departments, projects, roles, attributes, employees, resources, rules, changed);
+    /** Takes a list, so that asking for the same thing twice is refused instead of ignored. */
+    private Company withPending(List<Pending> changed) {
+        if (changed.stream().map(r -> List.of(r.employee(), r.ask())).distinct().count() < changed.size())
+            throw new IllegalArgumentException("Already requested");
+        return new Company(departments, projects, roles, attributes, employees, resources, rules, new HashSet<>(changed));
     }
 
     public Company removePerson(String id) {
@@ -443,21 +522,21 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var changed = new HashMap<>(employees);
         changed.remove(id);
         return new Company(departments, projects, roles, attributes, changed, resources, rules,
-                requests(r -> !r.employee().equals(id) && !r.requestedBy().equals(id)));
+                pending.stream().filter(r -> !r.employee().equals(id) && !r.requestedBy().equals(id)).collect(Collectors.toSet()));
     }
 
     /** Adds the document, or replaces the one with this id. */
     public Company saveDocument(String id, Resource document) {
         var changed = new HashMap<>(resources);
         changed.put(id, document);
-        return new Company(departments, projects, roles, attributes, employees, changed, rules, joinRequests);
+        return new Company(departments, projects, roles, attributes, employees, changed, rules, pending);
     }
 
     public Company removeDocument(String id) {
         find(resources, id);
         var changed = new HashMap<>(resources);
         changed.remove(id);
-        return new Company(departments, projects, roles, attributes, employees, changed, rules, joinRequests);
+        return new Company(departments, projects, roles, attributes, employees, changed, rules, pending);
     }
 
     /** Replaces the policy with the same id in place, or adds a new one at the end. */
@@ -466,14 +545,14 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         int index = rules.stream().map(Rule::id).toList().indexOf(rule.id());
         if (index < 0) changed.add(rule);
         else changed.set(index, rule);
-        return new Company(departments, projects, roles, attributes, employees, resources, changed, joinRequests);
+        return new Company(departments, projects, roles, attributes, employees, resources, changed, pending);
     }
 
     /** Returns a new snapshot with one department under a different parent, or top level when empty. */
     public Company moveDepartment(String id, Optional<String> parent) {
         var changed = new HashMap<>(departments);
         changed.put(id, new Department(find(departments, id).name(), parent));
-        return new Company(changed, projects, roles, attributes, employees, resources, rules, joinRequests);
+        return new Company(changed, projects, roles, attributes, employees, resources, rules, pending);
     }
 
     /** The department followed by each one above it. */

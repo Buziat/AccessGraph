@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import * as api from './api';
 import { Admin } from './Admin';
+import { Review } from './Review';
 import type { Check, Doc, Person, Profile, Result } from './api';
 import { describe, interpret } from './explain';
 
 const ADMINISTRATION: Record<string, string> = {
   approve_members: 'Approve new members',
+  approve_roles: 'Approve new roles',
   assign_roles: 'Assign roles',
   edit_documents: 'Manage documents',
   edit_organization: 'Change departments',
@@ -17,6 +19,8 @@ const ADMINISTRATION: Record<string, string> = {
 /** Everything one person sees, loaded together so that the page never mixes two people. */
 type View = { viewAs: string; loaded: number; profile: Profile; permissions: string[]; documents: Doc[] };
 
+type Screen = 'Documents' | 'Administration' | 'Review';
+
 const canOpen = (doc: Doc) => doc.access.some((a) => a.action === 'read' && a.allowed);
 
 const firstChoice = (people: Person[]) => (people.find((p) => p.id === 'sally') ?? people[0])?.id ?? '';
@@ -25,7 +29,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
   const [people, setPeople] = useState(initial);
   const [viewAs, setViewAs] = useState(() => firstChoice(initial));
   const [version, setVersion] = useState(0);
-  const [administering, setAdministering] = useState(false);
+  const [chosen, setScreen] = useState<Screen>('Documents');
   const [view, setView] = useState<View>();
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState<string>();
@@ -72,20 +76,22 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
   }
 
   const document = view?.documents.find((d) => d.id === selected);
-  // Inspecting access is not a change, so on its own it opens no screens.
-  const canAdminister = view !== undefined && view.permissions.some((p) => p !== 'inspect_access');
+  const screens: Screen[] = ['Documents'];
+  // Inspecting access is not a change, so on its own it opens only the review.
+  if (view?.permissions.some((p) => p !== 'inspect_access')) screens.push('Administration');
+  if (view?.permissions.includes('inspect_access')) screens.push('Review');
+  const screen = screens.includes(chosen) ? chosen : 'Documents';
   return (
     <>
       <header>
         <h1>AccessGraph</h1>
-        {canAdminister && (
+        {screens.length > 1 && (
           <nav aria-label="Screens">
-            <button aria-pressed={!administering} onClick={() => setAdministering(false)}>
-              Documents
-            </button>
-            <button aria-pressed={administering} onClick={() => setAdministering(true)}>
-              Administration
-            </button>
+            {screens.map((s) => (
+              <button key={s} aria-pressed={s === screen} onClick={() => setScreen(s)}>
+                {s}
+              </button>
+            ))}
           </nav>
         )}
         <label>
@@ -105,7 +111,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
           {error}
         </p>
       )}
-      {canAdminister && administering && (
+      {view && screen === 'Administration' && (
         <Admin
           key={view.viewAs}
           loaded={view.loaded}
@@ -115,7 +121,16 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
           onChanged={() => setVersion((v) => v + 1)}
         />
       )}
-      {view && !(canAdminister && administering) && (
+      {view && screen === 'Review' && (
+        <Review
+          key={view.viewAs}
+          loaded={view.loaded}
+          simulation={simulation}
+          viewAs={view.viewAs}
+          onChanged={() => setVersion((v) => v + 1)}
+        />
+      )}
+      {view && screen === 'Documents' && (
         <main aria-busy={view.viewAs !== viewAs}>
           <ProfileCard profile={view.profile} permissions={view.permissions} />
           <section aria-labelledby="documents">

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
-import type { Change, Company, JoinRequest, Preview, RoleAssignment } from './api';
+import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
 import { approval, byPerson, summary } from './effects';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
 
-type Proposal = { title: string; change: Change };
+export type Proposal = { title: string; change: Change };
 type Props = { simulation: string; viewAs: string; loaded: number; permissions: string[]; onChanged: () => void };
 
 /** The number in loaded goes up after every change, which loads the company again. */
@@ -40,7 +40,7 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
       {permissions.includes('edit_people') && <People company={company} propose={propose} />}
       {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
       {permissions.includes('edit_documents') && <Documents company={company} propose={propose} />}
-      {permissions.includes('edit_policies') && <Delegation company={company} propose={propose} />}
+      {permissions.includes('assign_roles') && <Giving company={company} propose={propose} />}
       {permissions.includes('edit_policies') && <Policies company={company} propose={propose} />}
       {proposal && (
         <Confirm
@@ -55,50 +55,63 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
   );
 }
 
-/** People who are waiting to join a department or project. */
-function Requests({ requests, propose }: { requests: JoinRequest[]; propose: Propose }) {
-  const answer = (type: 'approve_join' | 'decline_join', r: JoinRequest): Change => ({
-    type,
-    employee: r.employee,
-    placeType: r.placeType,
-    place: r.place,
-  });
+/** Normal requests come first. The ones that someone nearer should answer are kept apart. */
+function Requests({ requests, propose }: { requests: PendingRequest[]; propose: Propose }) {
+  const stepIns = requests.filter((r) => r.steppingIn);
   return (
     <section aria-labelledby="requests">
-      <h2 id="requests">Requests to join</h2>
-      {requests.length === 0 && <p>Nothing is waiting.</p>}
-      <ul className="rows">
-        {requests.map((r) => {
-          const joining = `${r.name} joining ${r.placeName}`;
-          return (
-            <li key={`${r.employee} ${r.placeType} ${r.place}`}>
-              <span>
-                {joining}
-                <br />
-                <span className="detail">
-                  {r.canApprove ? `Asked by ${r.requestedBy}` : `Waiting for ${approval(r.approvers)}`}
-                </span>
-              </span>
-              <span className="answers">
-                {r.canApprove && (
-                  <button aria-label={`Approve ${joining}`} onClick={() => propose(`Approve ${joining}`, answer('approve_join', r))}>
-                    Approve
-                  </button>
-                )}
-                <button
-                  aria-label={`${r.canApprove ? 'Decline' : 'Take back'} ${joining}`}
-                  onClick={() =>
-                    propose(`${r.canApprove ? 'Decline' : 'Take back the request for'} ${joining}`, answer('decline_join', r))
-                  }
-                >
-                  {r.canApprove ? 'Decline' : 'Take back'}
-                </button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+      <h2 id="requests">Requests</h2>
+      {requests.length === stepIns.length && <p>Nothing is waiting for you.</p>}
+      <RequestList requests={requests.filter((r) => !r.steppingIn)} propose={propose} />
+      {stepIns.length > 0 && (
+        <>
+          <h3>Normally someone else’s</h3>
+          <p className="detail">Step in only when they cannot answer, such as during a vacation. The history will show it.</p>
+          <RequestList requests={stepIns} propose={propose} />
+        </>
+      )}
     </section>
+  );
+}
+
+function RequestList({ requests, propose }: { requests: PendingRequest[]; propose: Propose }) {
+  const answer = (type: 'approve' | 'decline', r: PendingRequest): Change => ({
+    type,
+    employee: r.employee,
+    role: r.role,
+    scopeType: r.scopeType,
+    scope: r.scope,
+  });
+  return (
+    <ul className="rows">
+      {requests.map((r) => {
+        const instead = r.steppingIn ? `Step in for ${approval(r.approvers)} and ` : '';
+        const title = (verb: string) => (instead ? instead + verb.toLowerCase() : verb) + ` ${r.text}`;
+        const decline = r.canApprove ? 'Decline' : 'Take back';
+        return (
+          <li key={`${r.employee} ${r.role} ${r.scopeType} ${r.scope}`}>
+            <span>
+              {r.text}
+              <br />
+              <span className="detail">
+                Asked by {r.requestedBy}
+                {(!r.canApprove || r.steppingIn) && `, waiting for ${approval(r.approvers)}`}
+              </span>
+            </span>
+            <span className="answers">
+              {r.canApprove && (
+                <button aria-label={title('Approve')} onClick={() => propose(title('Approve'), answer('approve', r))}>
+                  Approve
+                </button>
+              )}
+              <button aria-label={title(decline)} onClick={() => propose(title(decline), answer('decline', r))}>
+                {decline}
+              </button>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -274,45 +287,45 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
 const roleNames = (company: Company) =>
   byName(Object.fromEntries(Object.entries(company.roles).map(([id, name]) => [id, { name }])));
 
-/** Sets which roles the holders of a role may give out. The administrator role is never offered. */
-function Delegation({ company, propose }: { company: Company; propose: Propose }) {
-  const delegations = company.delegations ?? {};
-  const roles = roleNames(company).filter(([id]) => id in delegations);
-  // Starts with a role that can already give out others, because that list is the one worth checking.
-  const [role, setRole] = useState(() => (roles.find(([id]) => delegations[id]?.length) ?? roles[0])?.[0] ?? '');
+/** Passes on the right to give out roles. Nobody can pass on a role that they may not give out themselves. */
+function Giving({ company, propose }: { company: Company; propose: Propose }) {
+  const people = byName(company.people);
+  const [chosen, setPerson] = useState('');
+  const person = company.people[chosen] ? chosen : (people[0]?.[0] ?? '');
+  const giving = Object.fromEntries(people.map(([id, p]) => [id, p.mayGive]));
   return (
-    <section aria-labelledby="delegation">
-      <h2 id="delegation">Who can give out roles</h2>
+    <section aria-labelledby="giving">
+      <h2 id="giving">Who can give out roles</h2>
       <label>
-        People with the role
-        <select value={role} onChange={(e) => setRole(e.target.value)}>
-          {roles.map(([id, { name }]) => (
+        Person
+        <select value={person} onChange={(e) => setPerson(e.target.value)}>
+          {people.map(([id, { name }]) => (
             <option key={id} value={id}>
               {name}
             </option>
           ))}
         </select>
       </label>
-      <DelegationForm key={formKey(role, delegations)} role={role} roles={roles} company={company} propose={propose} />
+      <GivingForm key={formKey(person, giving)} person={person} company={company} propose={propose} />
     </section>
   );
 }
 
-type DelegationProps = { role: string; roles: [string, { name: string }][]; company: Company; propose: Propose };
-
-function DelegationForm({ role, roles, company, propose }: DelegationProps) {
-  const [assignable, setAssignable] = useState(company.delegations?.[role] ?? []);
+function GivingForm({ person, company, propose }: { person: string; company: Company; propose: Propose }) {
+  const [roles, setRoles] = useState(company.people[person]?.mayGive ?? []);
+  // Administrators can always give out every role, and only they can give out that one.
+  const offered = roleNames(company).filter(([id]) => id !== 'administrator' && company.assignableRoles.includes(id));
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        propose(`Change which roles ${company.roles[role]} can give out`, { type: 'delegate_roles', role, assignable });
+        propose(`Change which roles ${company.people[person]?.name} can give out`, { type: 'set_giving', employee: person, roles });
       }}
     >
-      <Choices title="Can give out and take away" options={roles} chosen={assignable} onChange={setAssignable} />
+      <Choices title="Can give out" options={offered} chosen={roles} onChange={setRoles} />
       <p className="detail">
-        This counts only for people who hold the role across the company. They can give these roles to anyone, including
-        themselves.
+        They can take these roles away too, and pass this right on. Each role they give out still needs approval from
+        someone above it.
       </p>
       <button>Preview</button>
     </form>
@@ -363,7 +376,7 @@ function Policies({ company, propose }: { company: Company; propose: Propose }) 
 type ConfirmProps = { simulation: string; viewAs: string; proposal: Proposal; onClose: () => void; onChanged: () => void };
 
 /** Nothing can be saved from here until the server has said what the change would do. */
-function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: ConfirmProps) {
+export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: ConfirmProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<Preview>();
   const [message, setMessage] = useState<string>();
@@ -415,8 +428,8 @@ function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: ConfirmPr
       {!preview && !message && <p>Working out the effects…</p>}
       {preview && <p>{summary(preview)}</p>}
       {preview?.waiting.map((w) => (
-        <p key={w.place} className="missing">
-          Joining {w.place} needs approval from {approval(w.approvers)}. Confirming sends the request.
+        <p key={w.request} className="missing">
+          {w.request} needs approval from {approval(w.approvers)}. Confirming sends the request.
         </p>
       ))}
       {preview?.partial && (

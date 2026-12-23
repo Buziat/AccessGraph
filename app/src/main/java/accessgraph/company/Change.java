@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import tools.jackson.databind.JsonNode;
 import accessgraph.company.Company.*;
 
@@ -12,54 +13,72 @@ public sealed interface Change {
     /** Stands for a new person or document until it is saved. A real id is random, so it cannot reveal which ids are taken. */
     String NEW = "new";
 
+    /** Who makes the change and when, and the id for anything it adds. */
+    record Context(String actor, LocalDate date, String newId) {}
+
     /** The administrative action that must be allowed. */
     String action();
 
     /** The existing document that this change edits or removes, if there is one. */
     default Optional<String> document() { return Optional.empty(); }
 
-    /** The role that this change gives out or takes away, if there is one. */
-    default Optional<String> assignedRole() { return Optional.empty(); }
+    /** The roles that this change gives out or takes away, or whose giving it changes. */
+    default List<String> assignedRoles(Company company) { return List.of(); }
 
-    /** The department or project whose new member this change answers for, if there is one. */
-    default Optional<Place> place() { return Optional.empty(); }
+    /** The request that this change answers, if there is one. */
+    default Optional<Ask> ask() { return Optional.empty(); }
 
     /** Returns the company as it would be afterwards. Nothing is saved. Throws if the change is invalid. */
-    Company applyTo(Company company, String actor, LocalDate date);
+    Company applyTo(Company company, Context context);
 
     /** The parent is empty when the department moves to the top level. */
     record MoveDepartment(String department, Optional<String> parent) implements Change {
         public String action() { return "edit_organization"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.moveDepartment(department, parent); }
+        public Company applyTo(Company company, Context context) { return company.moveDepartment(department, parent); }
     }
 
+    /** Takes effect at once only for someone who could approve it. */
     record AssignRole(String employee, RoleAssignment role) implements Change {
         public String action() { return Company.ASSIGN_ROLES; }
-        public Optional<String> assignedRole() { return Optional.of(role.role()); }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.assignRole(employee, role); }
+        public List<String> assignedRoles(Company company) { return List.of(role.role()); }
+        public Company applyTo(Company company, Context context) { return company.proposeRole(employee, role, context.actor(), context.date()); }
     }
 
     record RemoveRole(String employee, RoleAssignment role) implements Change {
         public String action() { return Company.ASSIGN_ROLES; }
-        public Optional<String> assignedRole() { return Optional.of(role.role()); }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.removeRole(employee, role); }
+        public List<String> assignedRoles(Company company) { return List.of(role.role()); }
+        public Company applyTo(Company company, Context context) { return company.removeRole(employee, role); }
     }
 
-    /** Decides who may give out what, so it needs the same right as editing policies. */
-    record DelegateRoles(String role, List<String> assignable) implements Change {
-        public String action() { return "edit_policies"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.delegateRoles(role, Set.copyOf(assignable)); }
+    /**
+     * Sets which roles someone may give out. Whoever makes the change needs the right to give out every role that it
+     * adds or takes away, so a right can be passed on and never grows on the way.
+     */
+    record SetGiving(String employee, List<String> roles) implements Change {
+        public String action() { return Company.ASSIGN_ROLES; }
+
+        public List<String> assignedRoles(Company company) {
+            var person = company.employees().get(employee);
+            if (person == null) throw new IllegalArgumentException("Unknown id " + employee);
+            var all = new TreeSet<>(roles);
+            all.addAll(person.mayGive());
+            all.removeIf(role -> roles.contains(role) && person.mayGive().contains(role));
+            if (all.isEmpty()) throw new IllegalArgumentException("Nothing would change");
+            return List.copyOf(all);
+        }
+
+        public Company applyTo(Company company, Context context) { return company.setGiving(employee, Set.copyOf(roles)); }
     }
 
     record SavePolicy(Rule rule) implements Change {
         public String action() { return "edit_policies"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.savePolicy(rule); }
+        public Company applyTo(Company company, Context context) { return company.savePolicy(rule); }
     }
 
     /** Names only the policy, so switching it off cannot overwrite an edit someone else just made to it. */
     record EnablePolicy(String policy, boolean enabled) implements Change {
         public String action() { return "edit_policies"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.savePolicy(changed(company)); }
+        public Company applyTo(Company company, Context context) { return company.savePolicy(changed(company)); }
 
         Rule changed(Company company) {
             var rule = company.rules().stream().filter(r -> r.id().equals(policy)).findFirst()
@@ -76,40 +95,33 @@ public sealed interface Change {
                       JsonNode attributes) implements Change {
         public SavePerson { requireName(name); }
         public String action() { return "edit_people"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return saveAs(person.orElse(NEW), company, actor, date); }
-
-        Company saveAs(String id, Company company, String actor, LocalDate date) {
-            return company.proposePerson(id, changed(company), actor, date);
-        }
+        public Company applyTo(Company company, Context context) { return company.proposePerson(person.orElse(context.newId()), changed(company), context.actor(), context.date()); }
 
         Employee changed(Company company) {
-            var roles = List.<RoleAssignment>of();
-            if (person.isPresent()) {
-                var before = company.employees().get(person.get());
-                if (before == null) throw new IllegalArgumentException("Unknown id " + person.get());
-                roles = before.roles();
-            }
-            return new Employee(name.strip(), Set.copyOf(departments), Set.copyOf(projects), roles,
-                    AttributeJson.read(attributes, company.attributes()));
+            var before = person.map(company.employees()::get);
+            if (person.isPresent() && before.isEmpty()) throw new IllegalArgumentException("Unknown id " + person.get());
+            return new Employee(name.strip(), Set.copyOf(departments), Set.copyOf(projects),
+                    before.map(Employee::roles).orElse(List.of()), AttributeJson.read(attributes, company.attributes()),
+                    before.map(Employee::mayGive).orElse(Set.of()));
         }
     }
 
-    record ApproveJoin(String employee, Place joins) implements Change {
-        public String action() { return Company.APPROVE_MEMBERS; }
-        public Optional<Place> place() { return Optional.of(joins); }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.approveJoin(employee, joins); }
+    record Approve(String employee, Ask asked) implements Change {
+        public String action() { return Company.approval(asked); }
+        public Optional<Ask> ask() { return Optional.of(asked); }
+        public Company applyTo(Company company, Context context) { return company.approve(employee, asked); }
     }
 
     /** The person who asked can also take the request back. */
-    record DeclineJoin(String employee, Place joins) implements Change {
-        public String action() { return Company.APPROVE_MEMBERS; }
-        public Optional<Place> place() { return Optional.of(joins); }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.declineJoin(employee, joins); }
+    record Decline(String employee, Ask asked) implements Change {
+        public String action() { return Company.approval(asked); }
+        public Optional<Ask> ask() { return Optional.of(asked); }
+        public Company applyTo(Company company, Context context) { return company.decline(employee, asked); }
     }
 
     record RemovePerson(String person) implements Change {
         public String action() { return "edit_people"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.removePerson(person); }
+        public Company applyTo(Company company, Context context) { return company.removePerson(person); }
     }
 
     /** The document is empty when adding one. */
@@ -117,14 +129,14 @@ public sealed interface Change {
                         OwnerType ownerType, String owner, List<String> projects) implements Change {
         public SaveDocument { requireName(name); }
         public String action() { return "edit_documents"; }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.saveDocument(document.orElse(NEW), changed()); }
+        public Company applyTo(Company company, Context context) { return company.saveDocument(document.orElse(context.newId()), changed()); }
         Resource changed() { return new Resource(name.strip(), documentType, sensitivity, ownerType, owner, Set.copyOf(projects)); }
     }
 
     record RemoveDocument(String removed) implements Change {
         public String action() { return "edit_documents"; }
         public Optional<String> document() { return Optional.of(removed); }
-        public Company applyTo(Company company, String actor, LocalDate date) { return company.removeDocument(removed); }
+        public Company applyTo(Company company, Context context) { return company.removeDocument(removed); }
     }
 
     private static void requireName(String name) {

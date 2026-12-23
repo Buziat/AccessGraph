@@ -2,7 +2,7 @@
 
 AccessGraph is a simulator for enterprise access management in development. A visitor selects an employee from a fictional company, sees what that employee can do, and explores why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. A [React page](web/src/App.tsx) shows each employee’s documents and explains every decision. An administrator can manage people and documents, move departments, assign roles, choose which roles others may give out, and switch policies on or off, and [previews](app/src/main/java/accessgraph/company/Preview.java) who gains or loses access before each change. Someone with limited rights gets only the screens and effects they are allowed to see. Joining a department or project waits for the nearest manager or lead. The policy builder and the audit log remain to be built.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. A [React page](web/src/App.tsx) shows each employee’s documents and explains every decision. An administrator can manage people and documents, move departments, assign roles, choose who else may give out which roles, and switch policies on or off, and [previews](app/src/main/java/accessgraph/company/Preview.java) who gains or loses access before each change. Someone with limited rights gets only the screens and effects they are allowed to see. Joining a department or project, or receiving a role, waits for someone in charge. An administrator can review everyone’s access and a [history](app/src/main/java/accessgraph/company/History.java) of every change. The policy builder remains to be built.
 
 ## Build and run
 
@@ -42,10 +42,12 @@ Start a simulation, then use its id in every other request. The `View-As` header
 | `GET /{id}/documents` | List the documents this person can see, and whether each action is allowed |
 | `POST /{id}/decisions` | Explain one decision |
 | `GET /{id}/administration` | Load what this person needs for the changes they may make |
+| `GET /{id}/access` | Show everyone’s roles, rights and access |
+| `GET /{id}/history` | List every change and who made it |
 | `POST /{id}/changes/preview` | Show who would gain or lose access |
 | `POST /{id}/changes` | Make a change, using the token from its preview |
 
-A change is one of `move_department`, `assign_role`, `remove_role`, `delegate_roles`, `save_policy`, `enable_policy`, `save_person`, `approve_join`, `decline_join`, `remove_person`, `save_document` and `remove_document`. A refused change returns 403 with the full explanation. An invalid one returns 400 with the location of the mistake. A confirmation returns 409 and saves nothing if the effects differ from the preview. A question about a hidden document gets the same answer as one about a document that does not exist.
+A change is one of `move_department`, `assign_role`, `remove_role`, `set_giving`, `save_policy`, `enable_policy`, `save_person`, `approve`, `decline`, `remove_person`, `save_document` and `remove_document`. A refused change returns 403 with the full explanation. An invalid one returns 400 with the location of the mistake. A confirmation returns 409 and saves nothing if the effects differ from the preview. A question about a hidden document gets the same answer as one about a document that does not exist.
 
 ## First prototype
 
@@ -66,7 +68,7 @@ The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cove
 
 The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects.
 
-The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They cover lockout, privilege escalation, approvals, hidden documents, partial and outdated previews and simultaneous changes.
+The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They cover lockout, privilege escalation, approvals, the history, hidden documents, partial and outdated previews and simultaneous changes.
 
 The page tests check how a [decision](web/src/explain.test.ts) and the [effects of a change](web/src/effects.test.ts) are put into words.
 

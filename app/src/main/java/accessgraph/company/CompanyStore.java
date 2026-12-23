@@ -48,8 +48,7 @@ public class CompanyStore {
                         "parent_id", company.departments().get(id).parent().orElse(null))));
         company.projects().forEach((id, p) -> insert("projects", simulation, row("project_id", id, "name", p.name(),
                 "department_id", p.department().orElse(null))));
-        company.roles().forEach((id, r) -> insert("roles", simulation, row("role_id", id, "name", r.name())));
-        company.roles().forEach((id, r) -> delegateRoles(simulation, id, r.assignable()));
+        company.roles().forEach((id, name) -> insert("roles", simulation, row("role_id", id, "name", name)));
         company.attributes().forEach((key, a) -> insert("user_attribute_definitions", simulation, row(
                 "attribute_key", key, "label", a.label(), "value_type", a.type().name().toLowerCase(),
                 "item_type", a.itemType().map(t -> t.name().toLowerCase()).orElse(null),
@@ -57,9 +56,10 @@ public class CompanyStore {
         company.employees().forEach((id, e) -> {
             savePerson(simulation, id, e);
             for (var r : e.roles()) insert("role_assignments", simulation, assignment(id, r));
+            saveGiving(simulation, id, e.mayGive());
         });
         company.resources().forEach((id, r) -> saveDocument(simulation, id, r));
-        saveJoinRequests(simulation, company.joinRequests());
+        savePending(simulation, company.pending());
         for (var rule : company.rules()) savePolicy(simulation, rule);
     }
 
@@ -110,11 +110,11 @@ public class CompanyStore {
     }
 
     @Transactional
-    public void delegateRoles(UUID simulation, String role, Set<String> assignable) {
-        replaceLinks(simulation, "role_delegations", "role_id", role, "assignable_role_id", assignable);
+    public void saveGiving(UUID simulation, String person, Set<String> roles) {
+        replaceLinks(simulation, "role_givers", "user_id", person, "role_id", roles);
     }
 
-    /** Creates or replaces everything about a person except their roles, which are assigned separately. */
+    /** Creates or replaces everything about a person except their roles and the right to give some out. */
     @Transactional
     public void savePerson(UUID simulation, String id, Employee person) {
         db.sql("""
@@ -130,11 +130,41 @@ public class CompanyStore {
 
     /** Replaces every waiting request. There are few, and this way the saved ones cannot differ from the checked ones. */
     @Transactional
-    public void saveJoinRequests(UUID simulation, Set<JoinRequest> requests) {
-        db.sql("DELETE FROM join_requests WHERE simulation_id = :s").param("s", simulation).update();
-        for (var r : requests) insert("join_requests", simulation, row("user_id", r.employee(), "requested_by", r.requestedBy(),
-                "department_id", r.place().type() == ScopeType.DEPARTMENT ? r.place().id() : null,
-                "project_id", r.place().type() == ScopeType.PROJECT ? r.place().id() : null));
+    public void savePending(UUID simulation, Set<Pending> pending) {
+        db.sql("DELETE FROM pending_requests WHERE simulation_id = :s").param("s", simulation).update();
+        for (var r : pending) {
+            var values = switch (r.ask()) {
+                case RoleAssignment role -> assignment(r.employee(), role);
+                case Place(var type, var id) -> row("user_id", r.employee(), type == ScopeType.DEPARTMENT ? "department_id" : "project_id", id);
+            };
+            values.put("requested_by", r.requestedBy());
+            insert("pending_requests", simulation, values);
+        }
+    }
+
+    /** Entries are only ever added. They go away with the whole simulation. */
+    @Transactional
+    public void addHistory(UUID simulation, History.Source source, History.Entry entry) {
+        var values = entry.role().map(role -> assignment(null, role)).orElseGet(() -> row());
+        values.remove("user_id");
+        values.putAll(row("actor_id", source.actor(), "actor_name", source.actorName(), "asked_by_id", source.askedBy().orElse(null),
+                "asked_by_name", source.askedByName().orElse(null),
+                "stepped_in_for", source.steppedInFor().isEmpty() ? null : String.join(", ", source.steppedInFor()),
+                "kind", entry.kind().name().toLowerCase(), "description", entry.text(), "subject_id", entry.person().orElse(null)));
+        insert("history", simulation, values);
+    }
+
+    /** The latest first. */
+    @Transactional(readOnly = true)
+    public List<History.Event> history(UUID simulation) {
+        return db.sql("SELECT * FROM history WHERE simulation_id = :s ORDER BY event_id DESC").param("s", simulation)
+                .query((row, number) -> new History.Event(row.getTimestamp("happened_at").toInstant(),
+                        new History.Source(row.getString("actor_id"), row.getString("actor_name"), Optional.ofNullable(row.getString("asked_by_id")),
+                                Optional.ofNullable(row.getString("asked_by_name")),
+                                Optional.ofNullable(row.getString("stepped_in_for")).map(List::of).orElse(List.of())),
+                        new History.Entry(History.Kind.valueOf(row.getString("kind").toUpperCase()), row.getString("description"),
+                                Optional.ofNullable(row.getString("subject_id")),
+                                row.getString("role_id") == null ? Optional.empty() : Optional.of(role(row))))).list();
     }
 
     @Transactional
@@ -215,9 +245,8 @@ public class CompanyStore {
                 row.getString("name"), Optional.ofNullable(row.getString("parent_id"))));
         var projects = map(simulation, "projects", "project_id", row -> new Project(
                 row.getString("name"), Optional.ofNullable(row.getString("department_id"))));
-        var delegations = links(simulation, "role_delegations", "role_id", "assignable_role_id");
-        var roles = map(simulation, "roles", "role_id", row -> new Role(
-                row.getString("name"), delegations.getOrDefault(row.getString("role_id"), Set.of())));
+        var roles = map(simulation, "roles", "role_id", row -> row.getString("name"));
+        var giving = links(simulation, "role_givers", "user_id", "role_id");
         var attributes = attributes(simulation);
 
         // One query per table, then grouped here. Querying once per employee would slow down as the company grows.
@@ -226,19 +255,13 @@ public class CompanyStore {
         var assignments = new HashMap<String, List<RoleAssignment>>();
         db.sql("SELECT * FROM role_assignments WHERE simulation_id = :s ORDER BY assignment_id")
                 .param("s", simulation).query(row -> {
-                    var department = row.getString("department_id");
-                    var project = row.getString("project_id");
-                    var type = department != null ? ScopeType.DEPARTMENT
-                            : project != null ? ScopeType.PROJECT : ScopeType.COMPANY;
-                    assignments.computeIfAbsent(row.getString("user_id"), id -> new ArrayList<>()).add(
-                            new RoleAssignment(row.getString("role_id"), type,
-                                    Optional.ofNullable(department != null ? department : project)));
+                    assignments.computeIfAbsent(row.getString("user_id"), id -> new ArrayList<>()).add(role(row));
                 });
         var employees = map(simulation, "users", "user_id", row -> {
             var id = row.getString("user_id");
             return new Employee(row.getString("display_name"), userDepartments.getOrDefault(id, Set.of()),
                     userProjects.getOrDefault(id, Set.of()), assignments.getOrDefault(id, List.of()),
-                    AttributeJson.read(row.getString("attributes"), attributes));
+                    AttributeJson.read(row.getString("attributes"), attributes), giving.getOrDefault(id, Set.of()));
         });
 
         var resourceProjects = links(simulation, "resource_projects", "resource_id", "project_id");
@@ -254,13 +277,21 @@ public class CompanyStore {
                 .query((row, number) -> new Rule(row.getString("policy_id"), row.getString("name"),
                         Kind.valueOf(row.getString("kind").toUpperCase()), row.getBoolean("enabled"),
                         PolicyJson.read(row.getString("applies")), PolicyJson.read(row.getString("condition")))).list();
-        var requests = new HashSet<JoinRequest>();
-        db.sql("SELECT * FROM join_requests WHERE simulation_id = :s").param("s", simulation).query(row -> {
+        var pending = new HashSet<Pending>();
+        db.sql("SELECT * FROM pending_requests WHERE simulation_id = :s").param("s", simulation).query(row -> {
             var department = row.getString("department_id");
-            requests.add(new JoinRequest(row.getString("user_id"), department != null ? new Place(ScopeType.DEPARTMENT, department)
-                    : new Place(ScopeType.PROJECT, row.getString("project_id")), row.getString("requested_by")));
+            Ask ask = row.getString("role_id") != null ? role(row) : department != null ? new Place(ScopeType.DEPARTMENT, department)
+                    : new Place(ScopeType.PROJECT, row.getString("project_id"));
+            pending.add(new Pending(row.getString("user_id"), ask, row.getString("requested_by")));
         });
-        return new Company(departments, projects, roles, attributes, employees, resources, rules, requests);
+        return new Company(departments, projects, roles, attributes, employees, resources, rules, pending);
+    }
+
+    private static RoleAssignment role(ResultSet row) throws SQLException {
+        var department = row.getString("department_id");
+        var project = row.getString("project_id");
+        var type = department != null ? ScopeType.DEPARTMENT : project != null ? ScopeType.PROJECT : ScopeType.COMPANY;
+        return new RoleAssignment(row.getString("role_id"), type, Optional.ofNullable(department != null ? department : project));
     }
 
     private interface RowReader<T> { T read(ResultSet row) throws SQLException; }

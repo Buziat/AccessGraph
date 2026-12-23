@@ -122,6 +122,18 @@ main.admin > section { break-inside: avoid; margin-bottom: 1.25rem; }
 .rows .off > span { color: var(--quiet); }
 button:disabled { opacity: 0.5; cursor: default; }
 
+main.review { display: block; }
+main.review > section { margin-bottom: 1.25rem; }
+.review h3 { margin: 1rem 0 0.25rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 0.875rem; }
+th, td { padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+td { min-width: 5.5rem; }
+td.open { color: var(--good); }
+td.closed { color: var(--quiet); }
+.filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+.filters label { display: flex; align-items: center; gap: 0.5rem; }
+
 dialog {
   width: min(34rem, calc(100vw - 2rem));
   max-height: calc(100vh - 4rem);

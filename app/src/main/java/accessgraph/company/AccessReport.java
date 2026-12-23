@@ -1,0 +1,24 @@
+package accessgraph.company;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.TreeMap;
+
+/** Everything each person holds and can do today. The engine answers for every document, like in a preview. */
+public record AccessReport(List<Document> documents, List<Person> people) {
+    public record Document(String id, String name) {}
+    /** The access has one list of actions per document, in the same order as the documents. An empty list means hidden. */
+    public record Person(String id, String name, List<String> roles, List<String> departments, List<String> projects,
+                         List<String> rights, List<List<String>> access) {}
+
+    public static AccessReport of(Company company, LocalDate date) {
+        var documents = new TreeMap<>(company.resources()).entrySet().stream().map(e -> new Document(e.getKey(), e.getValue().name())).toList();
+        var people = new TreeMap<>(company.employees()).entrySet().stream().map(e -> new Person(e.getKey(), e.getValue().name(),
+                e.getValue().roles().stream().map(company::nameOf).toList(),
+                e.getValue().departments().stream().map(id -> company.departments().get(id).name()).sorted().toList(),
+                e.getValue().projects().stream().map(id -> company.projects().get(id).name()).sorted().toList(),
+                Preview.administration(company, e.getKey(), date),
+                documents.stream().map(d -> Preview.access(company, e.getKey(), d.id(), date)).toList())).toList();
+        return new AccessReport(documents, people);
+    }
+}

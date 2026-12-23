@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Effect } from './api';
-import { approval, byPerson, summary } from './effects';
+import { approval, byPerson, sentences, summary } from './effects';
 
 const effect = (employee: string, name: string, documentName: string | null, gained: string[], lost: string[]): Effect => ({
   employee,
@@ -54,4 +54,13 @@ test('a request says who can approve it', () => {
   expect(approval(['Omar'])).toBe('Omar');
   expect(approval(['Omar', 'Sally'])).toBe('Omar or Sally');
   expect(approval([])).toBe('an administrator');
+});
+
+test('rights read as sentences without a start', () => {
+  const rights = ['edit_people', 'assign_role:Lead', 'approve_members:Backend', 'approve_members:Kiwi'];
+  expect(sentences('', 'and', rights).map((s) => s.trim())).toEqual([
+    'manage people',
+    'give out the role Lead',
+    'approve new members of Backend and Kiwi',
+  ]);
 });

@@ -10,7 +10,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import accessgraph.company.Company.JoinRequest;
 
 /**
  * Who would gain or lose access. The token identifies this change with exactly these effects. Confirming
@@ -24,8 +23,8 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, boolean parti
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
 
-    /** Someone would join this place only once one of these people approves. Empty means an administrator must. */
-    public record Waiting(String place, List<String> approvers) {}
+    /** This part happens only once one of these people approves. Empty means an administrator must. */
+    public record Waiting(String request, List<String> approvers) {}
 
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
     static Preview of(Change change, Company before, Company after, String actor, LocalDate date) {
@@ -46,10 +45,10 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, boolean parti
                         access(before, employee, document, date), access(after, employee, document, date));
         }
         // The token covers only what is shown. Otherwise someone could test guesses about hidden effects against it.
-        var waiting = after.joinRequests().stream().filter(r -> !before.joinRequests().contains(r)).map(JoinRequest::place)
-                .map(place -> new Waiting(after.nameOf(place), after.approvers(place, date).stream()
+        var waiting = after.pending().stream().filter(r -> !before.pending().contains(r))
+                .map(r -> new Waiting(after.describe(r), after.approvers(r.ask(), date).stream()
                         .map(id -> after.employees().get(id).name()).toList()))
-                .sorted(Comparator.comparing(Waiting::place)).toList();
+                .sorted(Comparator.comparing(Waiting::request)).toList();
         return new Preview(List.copyOf(effects), waiting, partial, token(change, effects, waiting));
     }
 
@@ -67,7 +66,7 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, boolean parti
             effects.add(new Effect(employee, name, document, documentName, gained, lost));
     }
 
-    private static List<String> access(Company company, String employee, String document, LocalDate date) {
+    static List<String> access(Company company, String employee, String document, LocalDate date) {
         var access = new ArrayList<String>();
         if (!company.employees().containsKey(employee) || !company.resources().containsKey(document)) return access;
         if (company.canSee(employee, document, date)) access.add(Company.DISCOVER);
@@ -75,15 +74,15 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, boolean parti
         return access;
     }
 
-    private static List<String> administration(Company company, String employee, LocalDate date) {
+    static List<String> administration(Company company, String employee, LocalDate date) {
         if (!company.employees().containsKey(employee)) return List.of();
         // "May assign roles" would hide the difference between giving out one harmless role and giving out all of them.
-        // The same goes for approving members.
+        // The same goes for approving members. Whoever approves those also approves roles there, so roles are not repeated.
         var rights = new ArrayList<>(Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
-                .filter(a -> !a.equals(Company.ASSIGN_ROLES) && !a.equals(Company.APPROVE_MEMBERS))
+                .filter(a -> !Set.of(Company.ASSIGN_ROLES, Company.APPROVE_MEMBERS, Company.APPROVE_ROLES).contains(a))
                 .filter(a -> company.mayAdminister(employee, a, date)).toList());
-        for (var role : company.assignableRoles(employee, date)) rights.add("assign_role:" + company.roles().get(role).name());
-        for (var place : company.placesInCharge(employee, date)) rights.add("approve_members:" + company.nameOf(place));
+        for (var role : company.assignableRoles(employee, date)) rights.add("assign_role:" + company.roles().get(role));
+        for (var place : company.approvablePlaces(employee, date)) rights.add("approve_members:" + company.nameOf(place));
         return rights;
     }
 

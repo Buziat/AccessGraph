@@ -96,6 +96,8 @@ The accepted cost is that a limited administrator can give access without knowin
 
 ## 9. Limit which roles someone can give out
 
+**Replaced in Step 20.** The right now belongs to a person instead of a role. Section 11 describes it. This section records why the first version was chosen and what was wrong with it.
+
 **Step 18 decision.** Each role lists the roles its holders may give out and take away. An administrator edits the lists. Every list starts empty, so only administrators give out roles until one of them decides otherwise.
 
 | Alternative | Why it was not chosen |
@@ -111,7 +113,7 @@ The accepted cost is that a limited administrator can give access without knowin
 
 The accepted cost is upkeep, and waiting for an administrator whenever a role is not on the list. A list also limits which role is given, not where. If Lead is on it, Maya can appoint a lead of any project, including herself.
 
-**Lists can chain.** If Human Resources may give out Lead, and Lead may give out Manager, Maya can make herself a company-wide Lead and then a Manager. The preview shows only the first link. The Step 19 decision below closes this once it is built.
+**Lists can chain.** If Human Resources may give out Lead, and Lead may give out Manager, Maya can make herself a company-wide Lead and then a Manager. The preview shows only the first link. This is why Step 20 replaced the lists.
 
 ## 10. Joining needs the nearest person in charge
 
@@ -123,22 +125,55 @@ The accepted cost is upkeep, and waiting for an administrator whenever a role is
 | A department | Its managers. With none, those of the closest department above it that has any. |
 | Neither has anyone | An administrator. |
 
-- **Any one of the nearest people is enough.** Someone further up cannot step in. An administrator always can.
+- **Any one of the nearest people is enough.** Since Step 20, someone further up can step in. An administrator always can.
 - **The rest of an edit is saved at once.** That includes a name, training and leaving a place. Only joining waits.
 - **No detour for someone who could approve anyway.** If they also may edit people, the person joins directly.
 - **The approver is worked out when they answer.** If the manager changes while a request waits, the new one decides.
 - **A policy makes the decision.** The fact `request.in_charge` holds the nearest people in charge. Requirements still apply, so a manager without training cannot approve, and an administrator must.
 - **Approving is a change like any other.** It has a preview, a confirmation and a check under the lock. The person who asked can take a request back.
 
-The accepted cost is waiting. A manager who is away blocks everyone who wants to join, unless an administrator steps in. The rule also trusts that manager alone. If Omar agrees with Maya, she gets into Backend, which is his to share.
+The accepted cost is waiting. A manager who is away holds up everyone who wants to join until someone steps in. The rule also trusts that manager alone. If Omar agrees with Maya, she gets into Backend, which is his to share.
 
-**Decided and not built yet.** Giving out roles also needs approval. Anyone who may give out roles can pass that right on, limited to the same roles or fewer. A right that can only shrink cannot chain into a stronger one.
+## 11. Give out roles with approval, and keep a history
 
-**Open questions.** Who approves a role, given that the person nearest to Manager of Backend may be the current manager of Backend? When someone loses the right to give out roles, what happens to the people they passed it on to? Someone who edits people can also record training, including their own.
+**Step 20 decisions.** The right to give out a role belongs to a person. Only administrators have it at first.
+
+**The right only shrinks.** Whoever may give out some roles can pass on the right to those roles or fewer. A change to someone's rights needs the right to every role it adds or takes away. Holding a role brings no right to give anything out, so a chain cannot reach a stronger role.
+
+**One level above approves.** The current manager of Backend does not choose who manages Backend.
+
+| Role | Who approves |
+| --- | --- |
+| Manager of a department | The managers of the closest department above it that has any |
+| Lead or manager of a project | Whoever is in charge of the department that runs it |
+| Any other role in a department or project | Whoever is in charge there, as for joining |
+| A role across the company, or one with nobody above it | An administrator |
+
+Someone who has the right and is the approver gives the role at once. Taking a role away needs the right to give it out and no approval, so that it can be quick.
+
+**Stepping in.** Anyone in charge further up can answer in place of the nearest person. This is for a vacation or an illness. The system cannot know whether that is the reason, so it does not try to check. Such requests are listed apart as normally someone else's, the preview names the person being replaced, and the history shows it permanently. Someone higher up who adds a person directly still has to take that second step. Stepping in is a policy of its own, so an administrator can switch it off.
+
+**Taking the right away does not cascade.** If Bob takes it from Maya, the people she passed it to keep it, and so do the people she gave roles to. A company would not want one departure to undo years of appointments.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Everything that came from Maya ends | One change could remove access from many people who did nothing wrong. |
+| Bob must decide about each person first | Nothing is overlooked, but taking the right away from Maya would have to wait. |
+
+The accepted cost is that someone has to look. The history makes that possible. It can be filtered by person, which finds what they did and what they asked for, and each role or right still in effect has an Undo button.
+
+**The history compares the company before and after each change.** It does not depend on the kind of change, so a new kind cannot be forgotten. Entries are saved in the same transaction as the change. They copy names, so they outlive the people they mention. Resetting the company clears them.
+
+**The overview shows everyone's roles, rights and access to every document.** The same engine answers it. It and the history need the right to inspect access.
+
+- **Requests outlive the right.** If Maya loses the right while a request of hers waits, the approver still decides.
+- **The starting company has no entries.** The history cannot say who made Sally a manager.
+
+**Open question.** Someone who edits people can record training, including their own. A missing training record blocks almost every document, so this right is stronger than it looks.
 
 ## Acceptance examples
 
-These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, and lets an administrator make the first kinds of change. Use the same input and policy snapshot in both modes.
+These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.
 
 | Scenario | Expected outcome |
 | --- | --- |
