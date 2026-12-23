@@ -100,8 +100,7 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
         <nav className="sections" aria-label={profile ? `What ${profile.name} can do` : 'What you can edit'}>
           {employee && <h3>Can view</h3>}
           {employee && list(canView)}
-          {employee && <h3>Can change</h3>}
-          {employee && canChange.length === 0 && <p>Nothing</p>}
+          {employee && canChange.length > 0 && <h3>Can change</h3>}
           {list(canChange)}
           {!employee && <h3>Overview</h3>}
           {!employee && list(canView)}
