@@ -19,15 +19,6 @@ The access map shows how a person reaches each document they can see.
 
 ![A map from Sally through her roles, projects and department to each document she can see.](docs/images/access-map.png)
 
-## Try this
-
-1. Choose **Sally** and open **Hermes Budget**. She is on the project, but only project leads may use budgets, so she is refused.
-2. Select **Request access** and confirm.
-3. Select **AccessGraph** at the top, choose **Bob**, the administrator, and open **Requests**. Approve Sally's request. The preview names the rule it goes past.
-4. Go back to Sally. She can now read that one document, and the rule is still shown as not met, with an exception.
-
-Every visitor gets a separate copy of the fictional company. **Edit company → Reset company** restores it. Copies that nobody opens for 30 days are deleted, or sooner if the server is full.
-
 ## How it decides
 
 AccessGraph uses attribute-based access control (ABAC). Departments, projects, roles and records such as training are facts about a person that policies can check.
