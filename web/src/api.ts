@@ -14,9 +14,34 @@ export type Outcome = 'PASSED' | 'FAILED' | 'UNKNOWN_TARGET' | 'UNKNOWN_CONDITIO
 export type Check = { name: string; kind: 'REQUIREMENT' | 'GRANT'; outcome: Outcome };
 export type Result = { decision: 'PERMIT' | 'DENY'; trace: Check[] };
 
+export type ScopeType = 'COMPANY' | 'DEPARTMENT' | 'PROJECT';
+export type RoleAssignment = { role: string; type: ScopeType; scope: string | null };
+/** Only someone who may inspect access can load this. */
+export type Company = {
+  departments: Record<string, { name: string; parent: string | null }>;
+  projects: Record<string, { name: string; department: string | null }>;
+  roles: Record<string, string>;
+  employees: Record<string, { name: string; roles: RoleAssignment[] }>;
+  policies: { id: string; name: string; kind: 'REQUIREMENT' | 'GRANT'; enabled: boolean }[];
+};
+export type Change =
+  | { type: 'move_department'; department: string; parent: string | null }
+  | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
+  | { type: 'enable_policy'; policy: string; enabled: boolean };
+/** The document is null when the effect concerns administering the company. */
+export type Effect = {
+  employee: string;
+  name: string;
+  document: string | null;
+  documentName: string | null;
+  gained: string[];
+  lost: string[];
+};
+export type Preview = { effects: Effect[]; token: string };
+
 const STORAGE_KEY = 'accessgraph.simulation';
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
@@ -65,6 +90,11 @@ export const reset = (id: string) => send<void>('POST', `/${id}/reset`);
 export const getProfile = (id: string, viewAs: string) => send<Profile>('GET', `/${id}/profile`, viewAs);
 export const getPermissions = (id: string, viewAs: string) => send<string[]>('GET', `/${id}/permissions`, viewAs);
 export const getDocuments = (id: string, viewAs: string) => send<Doc[]>('GET', `/${id}/documents`, viewAs);
+export const getCompany = (id: string, viewAs: string) => send<Company>('GET', `/${id}/company`, viewAs);
+export const previewChange = (id: string, viewAs: string, change: Change) =>
+  send<Preview>('POST', `/${id}/changes/preview`, viewAs, change);
+export const confirmChange = (id: string, viewAs: string, change: Change, token: string) =>
+  send<void>('POST', `/${id}/changes`, viewAs, { change, token });
 export const explain = (id: string, viewAs: string, document: string, access: Access) =>
   send<Result>('POST', `/${id}/decisions`, viewAs, {
     employee: viewAs,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as api from './api';
+import { Admin } from './Admin';
 import type { Check, Doc, Person, Profile, Result } from './api';
 import { describe, interpret } from './explain';
 
@@ -11,13 +12,14 @@ const ADMINISTRATION: Record<string, string> = {
 };
 
 /** Everything one person sees, loaded together so that the page never mixes two people. */
-type View = { viewAs: string; profile: Profile; permissions: string[]; documents: Doc[] };
+type View = { viewAs: string; loaded: number; profile: Profile; permissions: string[]; documents: Doc[] };
 
 const canOpen = (doc: Doc) => doc.access.some((a) => a.action === 'read' && a.allowed);
 
 export function App({ simulation, people }: { simulation: string; people: Person[] }) {
   const [viewAs, setViewAs] = useState(() => (people.find((p) => p.id === 'sally') ?? people[0])?.id ?? '');
   const [version, setVersion] = useState(0);
+  const [administering, setAdministering] = useState(false);
   const [view, setView] = useState<View>();
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState<string>();
@@ -32,7 +34,7 @@ export function App({ simulation, people }: { simulation: string; people: Person
       ([profile, permissions, documents]) => {
         // Ignores a slow answer about someone who is no longer selected.
         if (!current) return;
-        setView({ viewAs, profile, permissions, documents });
+        setView({ viewAs, loaded: version, profile, permissions, documents });
         setError(undefined);
       },
       (e: Error) => {
@@ -56,10 +58,22 @@ export function App({ simulation, people }: { simulation: string; people: Person
   }
 
   const document = view?.documents.find((d) => d.id === selected);
+  // The screens need the right to inspect access, because every preview shows other people's access.
+  const canAdminister = view !== undefined && view.permissions.length > 1 && view.permissions.includes('inspect_access');
   return (
     <>
       <header>
         <h1>AccessGraph</h1>
+        {canAdminister && (
+          <nav aria-label="Screens">
+            <button aria-pressed={!administering} onClick={() => setAdministering(false)}>
+              Documents
+            </button>
+            <button aria-pressed={administering} onClick={() => setAdministering(true)}>
+              Administration
+            </button>
+          </nav>
+        )}
         <label>
           View as
           <select value={viewAs} onChange={(e) => setViewAs(e.target.value)}>
@@ -77,7 +91,17 @@ export function App({ simulation, people }: { simulation: string; people: Person
           {error}
         </p>
       )}
-      {view && (
+      {canAdminister && administering && (
+        <Admin
+          key={view.viewAs}
+          loaded={view.loaded}
+          simulation={simulation}
+          viewAs={view.viewAs}
+          permissions={view.permissions}
+          onChanged={() => setVersion((v) => v + 1)}
+        />
+      )}
+      {view && !(canAdminister && administering) && (
         <main aria-busy={view.viewAs !== viewAs}>
           <ProfileCard profile={view.profile} permissions={view.permissions} />
           <section aria-labelledby="documents">

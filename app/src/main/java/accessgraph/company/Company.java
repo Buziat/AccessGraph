@@ -218,6 +218,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 .anyMatch(action -> allowed(employee, action, resource, date).isPresent());
     }
 
+    public boolean mayAdminister(String employee, String action, LocalDate date) {
+        return decide(new Request(employee, action, Optional.empty(), Optional.empty(), date), Mode.STANDARD).decision() == Decision.PERMIT;
+    }
+
     public boolean isAdministrator(String employee) {
         return find(employees, employee).roles().contains(new RoleAssignment(ADMINISTRATOR, ScopeType.COMPANY, Optional.empty()));
     }
@@ -242,6 +246,15 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         var changed = new HashMap<>(employees);
         changed.put(id, new Employee(before.name(), before.departments(), before.projects(), assigned, before.custom()));
         return new Company(departments, projects, roles, attributes, changed, resources, rules);
+    }
+
+    /** Replaces the policy with the same id in place, or adds a new one at the end. */
+    public Company savePolicy(Rule rule) {
+        var changed = new ArrayList<>(rules);
+        int index = rules.stream().map(Rule::id).toList().indexOf(rule.id());
+        if (index < 0) changed.add(rule);
+        else changed.set(index, rule);
+        return new Company(departments, projects, roles, attributes, employees, resources, changed);
     }
 
     /** Returns a new snapshot with one department under a different parent, or top level when empty. */

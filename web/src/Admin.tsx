@@ -1,0 +1,348 @@
+import { useEffect, useRef, useState } from 'react';
+import * as api from './api';
+import { ApiError } from './api';
+import type { Change, Company, Preview, RoleAssignment } from './api';
+import { byPerson } from './effects';
+
+type Proposal = { title: string; change: Change };
+type Propose = (title: string, change: Change) => void;
+type Props = { simulation: string; viewAs: string; loaded: number; permissions: string[]; onChanged: () => void };
+
+const byName = <T extends { name: string }>(records: Record<string, T>) =>
+  Object.entries(records).sort(([, a], [, b]) => a.name.localeCompare(b.name));
+
+/** The number in loaded goes up after every change, which loads the company again. */
+export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Props) {
+  const [company, setCompany] = useState<Company>();
+  const [error, setError] = useState<string>();
+  const [proposal, setProposal] = useState<Proposal>();
+
+  useEffect(() => {
+    let current = true;
+    api.getCompany(simulation, viewAs).then(
+      (c) => {
+        if (!current) return;
+        setCompany(c);
+        setError(undefined);
+      },
+      (e: Error) => current && setError(e.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [simulation, viewAs, loaded]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!company) return null;
+  const propose: Propose = (title, change) => setProposal({ title, change });
+  return (
+    <main className="admin">
+      {permissions.includes('edit_organization') && <Departments company={company} propose={propose} />}
+      {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
+      {permissions.includes('edit_policies') && <Policies company={company} propose={propose} />}
+      {proposal && (
+        <Confirm
+          simulation={simulation}
+          viewAs={viewAs}
+          proposal={proposal}
+          onClose={() => setProposal(undefined)}
+          onChanged={onChanged}
+        />
+      )}
+    </main>
+  );
+}
+
+function Departments({ company, propose }: { company: Company; propose: Propose }) {
+  const departments = byName(company.departments);
+  const [department, setDepartment] = useState(departments[0]?.[0] ?? '');
+  const [parent, setParent] = useState(company.departments[department]?.parent ?? '');
+  const name = (id: string) => company.departments[id]?.name ?? id;
+
+  return (
+    <section aria-labelledby="departments">
+      <h2 id="departments">Departments</h2>
+      <Tree company={company} parent={null} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          propose(parent ? `Move ${name(department)} under ${name(parent)}` : `Move ${name(department)} to the top level`, {
+            type: 'move_department',
+            department,
+            parent: parent || null,
+          });
+        }}
+      >
+        <label>
+          Move
+          <select
+            value={department}
+            onChange={(e) => {
+              setDepartment(e.target.value);
+              setParent(company.departments[e.target.value]?.parent ?? '');
+            }}
+          >
+            {departments.map(([id, d]) => (
+              <option key={id} value={id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Under
+          <select value={parent} onChange={(e) => setParent(e.target.value)}>
+            <option value="">Nothing (top level)</option>
+            {departments
+              .filter(([id]) => id !== department)
+              .map(([id, d]) => (
+                <option key={id} value={id}>
+                  {d.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <button disabled={parent === (company.departments[department]?.parent ?? '')}>Preview</button>
+      </form>
+    </section>
+  );
+}
+
+function Tree({ company, parent }: { company: Company; parent: string | null }) {
+  const children = byName(company.departments).filter(([, d]) => d.parent === parent);
+  if (children.length === 0) return null;
+  return (
+    <ul className="tree">
+      {children.map(([id, d]) => (
+        <li key={id}>
+          {d.name}
+          <Tree company={company} parent={id} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Roles({ company, propose }: { company: Company; propose: Propose }) {
+  const people = byName(company.employees);
+  const roles = Object.entries(company.roles).sort(([, a], [, b]) => a.localeCompare(b));
+  const [person, setPerson] = useState(people[0]?.[0] ?? '');
+  const [role, setRole] = useState(roles[0]?.[0] ?? '');
+  const [scope, setScope] = useState('COMPANY');
+  const employee = company.employees[person];
+
+  const describeRole = (r: RoleAssignment) => {
+    const place =
+      r.type === 'COMPANY'
+        ? 'across the company'
+        : `of ${(r.type === 'DEPARTMENT' ? company.departments : company.projects)[r.scope ?? '']?.name ?? r.scope}`;
+    return `${company.roles[r.role] ?? r.role} ${place}`;
+  };
+  const roleChange = (type: 'assign_role' | 'remove_role', r: RoleAssignment): Change => ({
+    type,
+    employee: person,
+    role: r.role,
+    scopeType: r.type,
+    scope: r.scope,
+  });
+
+  return (
+    <section aria-labelledby="roles">
+      <h2 id="roles">Roles</h2>
+      <label>
+        Person
+        <select value={person} onChange={(e) => setPerson(e.target.value)}>
+          {people.map(([id, p]) => (
+            <option key={id} value={id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ul className="rows">
+        {employee?.roles.length === 0 && <li>No roles</li>}
+        {employee?.roles.map((r) => (
+          <li key={describeRole(r)}>
+            <span>{describeRole(r)}</span>
+            <button
+              aria-label={`Remove ${describeRole(r)}`}
+              onClick={() => propose(`Remove ${describeRole(r)} from ${employee.name}`, roleChange('remove_role', r))}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const [type, id] = scope.split(':', 2);
+          const added = { role, type: type as RoleAssignment['type'], scope: id ?? null };
+          propose(`Make ${employee?.name} ${describeRole(added)}`, roleChange('assign_role', added));
+        }}
+      >
+        <label>
+          Add
+          <select value={role} onChange={(e) => setRole(e.target.value)}>
+            {roles.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          For
+          <select value={scope} onChange={(e) => setScope(e.target.value)}>
+            <option value="COMPANY">The whole company</option>
+            <optgroup label="Departments">
+              {byName(company.departments).map(([id, d]) => (
+                <option key={id} value={`DEPARTMENT:${id}`}>
+                  {d.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Projects">
+              {byName(company.projects).map(([id, p]) => (
+                <option key={id} value={`PROJECT:${id}`}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+        <button>Preview</button>
+      </form>
+    </section>
+  );
+}
+
+function Policies({ company, propose }: { company: Company; propose: Propose }) {
+  const group = (kind: 'REQUIREMENT' | 'GRANT', title: string, note: string) => (
+    <>
+      <h3>
+        {title} <span className="detail">{note}</span>
+      </h3>
+      <ul className="rows">
+        {company.policies
+          .filter((p) => p.kind === kind)
+          .map((p) => (
+            <li key={p.id} className={p.enabled ? undefined : 'off'}>
+              <span>
+                {p.name}
+                {!p.enabled && <span className="detail"> (off)</span>}
+              </span>
+              <button
+                aria-label={`Turn ${p.enabled ? 'off' : 'on'} ${p.name}`}
+                onClick={() =>
+                  propose(`Turn ${p.enabled ? 'off' : 'on'} “${p.name}”`, {
+                    type: 'enable_policy',
+                    policy: p.id,
+                    enabled: !p.enabled,
+                  })
+                }
+              >
+                Turn {p.enabled ? 'off' : 'on'}
+              </button>
+            </li>
+          ))}
+      </ul>
+    </>
+  );
+  return (
+    <section aria-labelledby="policies">
+      <h2 id="policies">Policies</h2>
+      {group('REQUIREMENT', 'Required rules', 'Everyone must meet the ones that apply.')}
+      {group('GRANT', 'Ways to get access', 'One match is enough.')}
+    </section>
+  );
+}
+
+type ConfirmProps = { simulation: string; viewAs: string; proposal: Proposal; onClose: () => void; onChanged: () => void };
+
+/** Nothing can be saved from here until the server has said what the change would do. */
+function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: ConfirmProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<Preview>();
+  const [message, setMessage] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const { title, change } = proposal;
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    let current = true;
+    api.previewChange(simulation, viewAs, change).then(
+      (p) => current && setPreview(p),
+      (e: Error) => current && setMessage(e.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [simulation, viewAs, change]);
+
+  async function confirm(shown: Preview) {
+    setSaving(true);
+    try {
+      await api.confirmChange(simulation, viewAs, change, shown.token);
+      dialog.current?.close();
+      onChanged();
+    } catch (e) {
+      setMessage((e as Error).message);
+      setPreview(undefined);
+      setSaving(false);
+      // Someone else changed the company first. Show the new effects and ask again.
+      if (!(e instanceof ApiError) || e.status !== 409) return;
+      try {
+        setPreview(await api.previewChange(simulation, viewAs, change));
+        setMessage('The company changed while you were looking. These are the effects now.');
+      } catch (again) {
+        setMessage((again as Error).message);
+      }
+    }
+  }
+
+  const people = preview && byPerson(preview.effects);
+  return (
+    <dialog ref={dialog} aria-labelledby="proposal" onClose={onClose}>
+      <h2 id="proposal">{title}?</h2>
+      {message && (
+        <p className="missing" role="alert">
+          {message}
+        </p>
+      )}
+      {!preview && !message && <p>Working out the effects…</p>}
+      {people?.length === 0 && <p>Nobody’s access changes today.</p>}
+      {people && people.length > 0 && (
+        <>
+          <p>
+            This changes access for {people.length} {people.length === 1 ? 'person' : 'people'}.
+          </p>
+          <div className="effects">
+            {people.map((p, i) => (
+              <div key={i}>
+                <h3>{p.person}</h3>
+                <ul>
+                  {p.lines.map((line) => (
+                    <li key={line.text} className={`effect ${line.tone}`}>
+                      <span aria-hidden="true">{line.tone === 'good' ? '+' : '−'}</span> {line.text}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="actions">
+        <button autoFocus onClick={() => dialog.current?.close()}>
+          Cancel
+        </button>
+        {preview && (
+          <button className="primary" disabled={saving} onClick={() => confirm(preview)}>
+            Confirm change
+          </button>
+        )}
+      </div>
+    </dialog>
+  );
+}

@@ -71,9 +71,21 @@ To make an exception for one document, add a requirement that hides it or a gran
 
 The accepted cost is that a name can reveal a secret. A sensitive document is visible to its whole department until someone adds an exception, and forgetting to do so causes no error. In the other direction, a person cannot ask for access to a document they do not know exists, so someone else has to offer it.
 
+## 7. Preview every change
+
+**Step 16 decision.** An administrator sees who would gain or lose access and confirms before anything is saved. Changes are rare and mistakes are costly, so the extra click is worth it. The accepted cost is that click, and the risk that people confirm out of habit without reading.
+
+The server enforces this. The only way to change a company is to send back the token from a preview. Resetting a simulation is a control for the visitor and has no preview.
+
+- **Real decisions.** A preview applies the change to a copy and asks the engine about every person, document and action, before and after.
+- **What was shown is what happens.** The token is a fingerprint of the change and its effects. Confirming works out the effects again under the lock. If someone else's change has altered them, nothing is saved and the page shows the new effects. An unrelated change does not get in the way.
+- **Rights to inspect.** A preview names other people and documents. Making a change therefore also needs the right to inspect access. Someone who may assign roles and may not inspect access is refused. This choice needs review before the policy builder makes limited administrators common.
+
+Two limits apply. A preview covers access today, not what a change makes possible later. Making Henry lead of Hermes changes nothing while his training record is missing, and lets him approve once it is complete. The work also grows with the number of people times documents, so a large company would need a faster method.
+
 ## Acceptance examples
 
-These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, and its administration screens remain to be built. Use the same input and policy snapshot in both modes.
+These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, and lets an administrator make the first kinds of change. Use the same input and policy snapshot in both modes.
 
 | Scenario | Expected outcome |
 | --- | --- |

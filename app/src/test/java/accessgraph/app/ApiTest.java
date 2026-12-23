@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(classes = AccessGraphApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class ApiTest {
-    private static final String ADMIN = "role=administrator&type=company";
     private static final String BLOCK_EVERYTHING = """
             {"name": "Everyone needs training", "kind": "requirement", "enabled": true,
              "applies": {"type": "has_items", "list": {"value": [true]}},
@@ -70,6 +69,35 @@ class ApiTest {
     private void expect(int status, String method, String path, String viewAs, String json) throws Exception {
         var response = send(method, simulation + path, viewAs, json);
         assertEquals(status, response.status(), () -> method + " " + path + " " + response.body());
+    }
+
+    private static String move(String department, String parent) {
+        return "{\"type\":\"move_department\",\"department\":\"" + department + "\",\"parent\":\"" + parent + "\"}";
+    }
+
+    private static String role(String type, String employee, String role, String scopeType, String scope) {
+        return "{\"type\":\"" + type + "\",\"employee\":\"" + employee + "\",\"role\":\"" + role + "\",\"scopeType\":\"" + scopeType
+                + "\"" + (scope == null ? "" : ",\"scope\":\"" + scope + "\"") + "}";
+    }
+
+    private static String policy(String id, String body) {
+        return body.replaceFirst("\\{", "{\"type\": \"save_policy\", \"id\": \"" + id + "\",");
+    }
+
+    private Response preview(String viewAs, String change) throws Exception {
+        return send("POST", simulation + "/changes/preview", viewAs, change);
+    }
+
+    private Response confirm(String viewAs, String change, String token) throws Exception {
+        return send("POST", simulation + "/changes", viewAs, "{\"change\":" + change + ",\"token\":\"" + token + "\"}");
+    }
+
+    /** Previews and then confirms, as the page does. A refused preview is the result. */
+    private void expectChange(int status, String viewAs, String change) throws Exception {
+        var response = preview(viewAs, change);
+        if (response.status() == 200) response = confirm(viewAs, change, response.body().get("token").stringValue());
+        var result = response;
+        assertEquals(status, result.status(), () -> change + " " + result.body());
     }
 
     private String decision(String viewAs, String employee, String action, String document) throws Exception {
@@ -132,10 +160,8 @@ class ApiTest {
                    {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "discover"}},
                    {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "equal", "right": {"value": "DOCUMENT"}}]},
                  "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "USER"}}}""";
-        expect(204, "PUT", "/policies/hide", "bob",
-                forDocument.replace("KIND", "requirement").replace("DOCUMENT", "hermes-budget").replace("USER", "henry"));
-        expect(204, "PUT", "/policies/reveal", "bob",
-                forDocument.replace("KIND", "grant").replace("DOCUMENT", "forecast").replace("USER", "sally"));
+        expectChange(204, "bob", policy("hide", forDocument.replace("KIND", "requirement").replace("DOCUMENT", "hermes-budget").replace("USER", "henry")));
+        expectChange(204, "bob", policy("reveal", forDocument.replace("KIND", "grant").replace("DOCUMENT", "forecast").replace("USER", "sally")));
         assertEquals(List.of("api[read, approve]", "banana-plan[read, approve]", "forecast[]", "handbook[read]",
                 "hermes-plan[read]", "manual[read, approve]", "prototype[]"), documents("sally"));
         assertEquals("400", decision("sally", "sally", "read", "hermes-budget"));
@@ -166,12 +192,12 @@ class ApiTest {
     void changesTakeEffectAndStayInOneSimulation() throws Exception {
         var other = startAnother();
         assertEquals("PERMIT", decision("sally", "sally", "approve", "api"));
-        expect(403, "PUT", "/departments/backend/parent", "sally", "{\"parent\":\"operations\"}");
-        expect(204, "PUT", "/departments/backend/parent", "bob", "{\"parent\":\"operations\"}");
+        expectChange(403, "sally", move("backend", "operations"));
+        expectChange(204, "bob", move("backend", "operations"));
         // The move takes the document out of her sight, so she cannot even ask about it. Bob can.
         assertEquals("400", decision("sally", "sally", "approve", "api"));
         assertEquals("DENY", decision("bob", "sally", "approve", "api"));
-        expect(400, "PUT", "/departments/operations/parent", "bob", "{\"parent\":\"backend\"}");
+        expectChange(400, "bob", move("operations", "backend"));
 
         var changed = simulation;
         simulation = other;
@@ -184,27 +210,27 @@ class ApiTest {
     /** The prediction from Step 14. Bob's own training record is missing. */
     @Test
     void administratorCannotBeLockedOut() throws Exception {
-        expect(204, "PUT", "/policies/everyone", "bob", BLOCK_EVERYTHING);
+        expectChange(204, "bob", policy("everyone", BLOCK_EVERYTHING));
         assertEquals("DENY", decision("bob", "bob", "read", "handbook"));
         var explanation = send("POST", simulation + "/decisions", "bob", "{\"employee\":\"bob\",\"action\":\"edit_policies\"}").body();
         assertEquals("PERMIT", explanation.get("decision").stringValue());
         // The explanation is honest. The requirement did fail, and the protected rule overrode it.
         assertTrue(explanation.toString().contains("\"name\":\"Protected administrator rule\",\"kind\":\"GRANT\",\"outcome\":\"PASSED\""));
         assertTrue(explanation.toString().contains("\"name\":\"Everyone needs training\",\"kind\":\"REQUIREMENT\",\"outcome\":\"UNKNOWN_CONDITION\""));
-        expect(204, "PUT", "/policies/everyone", "bob", BLOCK_EVERYTHING.replace("\"enabled\": true", "\"enabled\": false"));
+        expectChange(204, "bob", policy("everyone", BLOCK_EVERYTHING.replace("\"enabled\": true", "\"enabled\": false")));
         assertEquals("PERMIT", decision("bob", "bob", "read", "handbook"));
     }
 
     @Test
     void thereIsAlwaysAnAdministrator() throws Exception {
-        expect(409, "DELETE", "/people/bob/roles?" + ADMIN, "bob", null);
-        expect(204, "POST", "/people/sally/roles?" + ADMIN, "bob", null);
-        expect(400, "POST", "/people/sally/roles?" + ADMIN, "bob", null);
-        expect(204, "DELETE", "/people/bob/roles?" + ADMIN, "bob", null);
-        expect(403, "PUT", "/policies/everyone", "bob", BLOCK_EVERYTHING);
+        expectChange(409, "bob", role("remove_role", "bob", "administrator", "company", null));
+        expectChange(204, "bob", role("assign_role", "sally", "administrator", "company", null));
+        expectChange(400, "bob", role("assign_role", "sally", "administrator", "company", null));
+        expectChange(204, "bob", role("remove_role", "bob", "administrator", "company", null));
+        expectChange(403, "bob", policy("everyone", BLOCK_EVERYTHING));
         // The administrator of one department is not an administrator of the company.
-        expect(204, "POST", "/people/omar/roles?role=administrator&type=department&scope=backend", "sally", null);
-        expect(409, "DELETE", "/people/sally/roles?" + ADMIN, "sally", null);
+        expectChange(204, "sally", role("assign_role", "omar", "administrator", "department", "backend"));
+        expectChange(409, "sally", role("remove_role", "sally", "administrator", "company", null));
     }
 
     /** The quick check from Step 12. Both administrators remove themselves at the same moment. */
@@ -212,7 +238,7 @@ class ApiTest {
     void lastTwoAdministratorsCannotBothLeave() throws Exception {
         try (var threads = Executors.newFixedThreadPool(2)) {
             for (int round = 0; round < 15; round++) {
-                expect(204, "POST", "/people/sally/roles?" + ADMIN, "bob", null);
+                expectChange(204, "bob", role("assign_role", "sally", "administrator", "company", null));
                 var together = new CyclicBarrier(2);
                 var results = new ArrayList<Integer>();
                 for (var result : threads.invokeAll(List.of(leave(together, "bob"), leave(together, "sally")))) results.add(result.get());
@@ -225,36 +251,95 @@ class ApiTest {
 
     private Callable<Integer> leave(CyclicBarrier together, String person) {
         return () -> {
+            var change = role("remove_role", person, "administrator", "company", null);
+            var token = preview(person, change).body().get("token").stringValue();
             together.await();
-            return send("DELETE", simulation + "/people/" + person + "/roles?" + ADMIN, person, null).status();
+            return confirm(person, change, token).status();
         };
     }
 
     /** A policy can let Sally assign roles. She must not be able to use that to become administrator. */
     @Test
     void assigningRolesCannotCreateAnAdministrator() throws Exception {
-        expect(403, "POST", "/people/omar/roles?role=lead&type=project&scope=kiwi", "sally", null);
-        expect(204, "PUT", "/policies/delegate", "bob", """
+        expectChange(403, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
+        var delegate = """
                 {"name": "Sally assigns roles", "kind": "grant", "enabled": true,
-                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "assign_roles"}},
-                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "sally"}}}""");
-        expect(204, "POST", "/people/omar/roles?role=lead&type=project&scope=kiwi", "sally", null);
-        expect(409, "POST", "/people/sally/roles?" + ADMIN, "sally", null);
-        expect(409, "DELETE", "/people/bob/roles?" + ADMIN, "sally", null);
-        assertEquals("[\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "ACTION"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "sally"}}}""";
+        expectChange(204, "bob", policy("delegate", delegate.replace("ACTION", "assign_roles")));
+        // A preview shows other people's access, so assigning roles also needs the right to inspect it.
+        expectChange(403, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
+        expectChange(204, "bob", policy("inspect", delegate.replace("ACTION", "inspect_access")));
+        expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
+        expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
+        expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
+        assertEquals("[\"assign_roles\",\"inspect_access\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+    }
+
+    @Test
+    void previewShowsTheEffectsAndSavesNothing() throws Exception {
+        var shown = preview("bob", move("backend", "operations")).body();
+        var effects = new ArrayList<String>();
+        for (var e : shown.get("effects")) effects.add(e.get("name").stringValue() + " " + e.get("documentName") + " +" + e.get("gained") + " -" + e.get("lost"));
+        assertEquals(List.of(
+                "Omar \"Engineering Manual\" +[] -[\"discover\",\"read\"]",
+                "Sally \"API Design\" +[] -[\"discover\",\"read\",\"approve\"]",
+                "Sally \"Kiwi Prototype\" +[] -[\"discover\"]"), effects);
+        assertEquals("PERMIT", decision("sally", "sally", "approve", "api"));
+
+        // Administration is part of the effects.
+        var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
+        assertEquals(1, promoted.size());
+        assertTrue(promoted.get(0).get("document").isNull());
+        assertEquals(4, promoted.get(0).get("gained").size());
+
+        // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");
+        assertEquals("PERMIT", decision("sally", "sally", "read", "prototype"));
+        expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":true}");
+        assertEquals("DENY", decision("sally", "sally", "read", "prototype"));
+    }
+
+    /** A confirmation covers one change with the effects that were shown, made by someone who may make it. */
+    @Test
+    void confirmationCoversOnlyWhatWasShown() throws Exception {
+        var move = move("backend", "operations");
+        var token = preview("bob", move).body().get("token").stringValue();
+        assertEquals(409, confirm("bob", move, "guess").status());
+        assertEquals(409, confirm("bob", move("backend", "sales"), token).status());
+        assertEquals(403, confirm("sally", move, token).status());
+
+        // Meanwhile Hana becomes a manager in Backend. The move does not affect that, so the preview still holds.
+        expectChange(204, "bob", role("assign_role", "hana", "manager", "department", "backend"));
+        assertEquals(token, preview("bob", move).body().get("token").stringValue());
+        // Then she becomes a manager of Engineering. Now the move would also take API Design from her.
+        expectChange(204, "bob", role("remove_role", "hana", "manager", "department", "backend"));
+        expectChange(204, "bob", role("assign_role", "hana", "manager", "department", "engineering"));
+        assertEquals(409, confirm("bob", move, token).status());
+        assertEquals("PERMIT", decision("sally", "sally", "approve", "api"));
+
+        var again = preview("bob", move).body();
+        assertTrue(again.get("effects").toString().contains("Hana"));
+        assertEquals(204, confirm("bob", move, again.get("token").stringValue()).status());
+        assertEquals("DENY", decision("bob", "sally", "approve", "api"));
     }
 
     @Test
     void badRequestsAreExplained() throws Exception {
-        var typo = send("PUT", simulation + "/policies/typo", "bob", BLOCK_EVERYTHING.replace("training_completed", "trianing"));
+        var typo = preview("bob", policy("typo", BLOCK_EVERYTHING.replace("training_completed", "trianing")));
         assertEquals(400, typo.status());
         assertEquals("typo.condition.left: unknown custom attribute trianing", typo.body().get("message").stringValue());
-        expect(400, "PUT", "/policies/typo", "bob", BLOCK_EVERYTHING.replace("\"enabled\"", "\"enabeld\""));
-        expect(400, "PUT", "/policies/typo", "bob", "{");
+        expectChange(400, "bob", policy("typo", BLOCK_EVERYTHING.replace("\"enabled\"", "\"enabeld\"")));
+        expectChange(400, "bob", policy("typo", "{"));
         expect(400, "GET", "/documents", null, null);
         expect(400, "GET", "/documents", "nobody", null);
-        expect(400, "POST", "/people/sally/roles?role=king&type=company", "bob", null);
-        expect(400, "POST", "/people/sally/roles?role=lead&type=planet", "bob", null);
+        expectChange(400, "bob", role("assign_role", "sally", "king", "company", null));
+        expectChange(400, "bob", role("assign_role", "sally", "lead", "planet", null));
+        expectChange(400, "bob", "{\"type\":\"delete_company\"}");
+        // A field that belongs to another kind of change is a mistake too.
+        expectChange(400, "bob", "{\"type\":\"enable_policy\",\"policy\":\"training\",\"enabled\":true,\"parent\":\"sales\"}");
+        expectChange(400, "bob", "{\"type\":\"enable_policy\",\"policy\":\"missing\",\"enabled\":true}");
+        expect(400, "POST", "/changes", "bob", "{\"change\":" + move("backend", "operations") + "}");
         assertEquals("400", decision("bob", "bob", "destroy", "api"));
         assertEquals("400", decision("bob", "bob", "read", null));
         assertEquals(404, send("GET", "/" + UUID.randomUUID() + "/people", null, null).status());

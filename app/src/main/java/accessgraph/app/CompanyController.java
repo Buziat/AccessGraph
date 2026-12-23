@@ -9,28 +9,28 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import tools.jackson.databind.JsonNode;
-import accessgraph.AuthorizationEngine.Decision;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.AuthorizationEngine.Result;
+import accessgraph.company.Change;
 import accessgraph.company.Company;
 import accessgraph.company.Company.*;
 import accessgraph.company.CompanyService;
 import accessgraph.company.CompanyStore;
 import accessgraph.company.PolicyJson;
+import accessgraph.company.Preview;
 
 /**
  * The web API. The View-As header names the employee the visitor is acting as. It is not a login.
@@ -53,9 +53,55 @@ public class CompanyController {
     public record Profile(String name, List<String> departments, List<String> projects, List<RoleView> roles,
                           List<AttributeView> attributes) {}
     public record Question(String employee, String action, String resource, String project, Mode mode) {}
-    public record PolicyBody(String name, Kind kind, Boolean enabled, JsonNode applies, JsonNode condition) {}
+    /** The type says which change this is. A field that belongs to another type is an error. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes({
+        @JsonSubTypes.Type(value = MoveBody.class, name = "move_department"),
+        @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
+        @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
+        @JsonSubTypes.Type(value = PolicyBody.class, name = "save_policy"),
+        @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy")})
+    public sealed interface ChangeBody { Change toChange(); }
+
+    public record MoveBody(String department, String parent) implements ChangeBody {
+        public Change toChange() {
+            needs(department, "department");
+            return new Change.MoveDepartment(department, Optional.ofNullable(parent));
+        }
+    }
+
+    public record AssignBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
+        public Change toChange() { return new Change.AssignRole(employee, assignment(employee, role, scopeType, scope)); }
+    }
+
+    public record RemoveBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
+        public Change toChange() { return new Change.RemoveRole(employee, assignment(employee, role, scopeType, scope)); }
+    }
+
+    public record PolicyBody(String id, String name, Kind kind, Boolean enabled, JsonNode applies, JsonNode condition)
+            implements ChangeBody {
+        public Change toChange() {
+            needs(id, "id");
+            needs(name, "name");
+            needs(kind, "kind");
+            needs(enabled, "enabled");
+            needs(applies, "applies");
+            needs(condition, "condition");
+            return new Change.SavePolicy(new Rule(id, name, kind, enabled,
+                    PolicyJson.read(applies, id + ".applies"), PolicyJson.read(condition, id + ".condition")));
+        }
+    }
+
+    public record EnableBody(String policy, Boolean enabled) implements ChangeBody {
+        public Change toChange() {
+            needs(policy, "policy");
+            needs(enabled, "enabled");
+            return new Change.EnablePolicy(policy, enabled);
+        }
+    }
+
+    public record Confirmation(ChangeBody change, String token) {}
     public record PolicyView(String id, String name, Kind kind, boolean enabled, Object applies, Object condition) {}
-    public record ParentBody(String parent) {}
     public record CompanyView(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                               Map<String, Employee> employees, Map<String, Resource> resources, List<PolicyView> policies) {}
     public record Problem(String message, Result explanation) {}
@@ -88,7 +134,7 @@ public class CompanyController {
     List<String> permissions(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
         var company = store.load(simulation);
         return Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
-                .filter(action -> mayAdminister(company, actor, action)).toList();
+                .filter(action -> company.mayAdminister(actor, action, LocalDate.now())).toList();
     }
 
     /** What the company records about this person. Everyone can see their own. */
@@ -133,7 +179,7 @@ public class CompanyController {
         if (!question.employee().equals(actor)) CompanyService.require(company, actor, "inspect_access");
         // A hidden document gets the same answer as one that does not exist, or asking would reveal it.
         else if (question.resource() != null && !company.canSee(actor, question.resource(), LocalDate.now())
-                && !mayAdminister(company, actor, "inspect_access"))
+                && !company.mayAdminister(actor, "inspect_access", LocalDate.now()))
             throw new IllegalArgumentException("Unknown id " + question.resource());
         return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
                 Optional.ofNullable(question.project()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
@@ -148,49 +194,26 @@ public class CompanyController {
                         r.enabled(), PolicyJson.toMap(r.applies()), PolicyJson.toMap(r.condition()))).toList());
     }
 
-    @PutMapping("/{simulation}/policies/{id}")
+    /** Shows who would gain or lose access. Saves nothing. */
+    @PostMapping("/{simulation}/changes/preview")
+    Preview preview(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @RequestBody ChangeBody change) {
+        return service.preview(simulation, actor, change.toChange());
+    }
+
+    /** The only way to change a company. It needs the token from a preview of the same change. */
+    @PostMapping("/{simulation}/changes")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void savePolicy(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @PathVariable String id,
-                    @RequestBody PolicyBody body) {
-        needs(body.name(), "name");
-        needs(body.kind(), "kind");
-        needs(body.enabled(), "enabled");
-        needs(body.applies(), "applies");
-        needs(body.condition(), "condition");
-        service.savePolicy(simulation, actor, new Rule(id, body.name(), body.kind(), body.enabled(),
-                PolicyJson.read(body.applies(), id + ".applies"), PolicyJson.read(body.condition(), id + ".condition")));
+    void confirm(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @RequestBody Confirmation body) {
+        needs(body.change(), "change");
+        needs(body.token(), "token");
+        service.confirm(simulation, actor, body.change().toChange(), body.token());
     }
 
-    @PutMapping("/{simulation}/departments/{id}/parent")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    void moveDepartment(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @PathVariable String id,
-                        @RequestBody ParentBody body) {
-        service.moveDepartment(simulation, actor, id, Optional.ofNullable(body.parent()));
-    }
-
-    @PostMapping("/{simulation}/people/{id}/roles")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    void assignRole(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @PathVariable String id,
-                    @RequestParam String role, @RequestParam String type, @RequestParam Optional<String> scope) {
-        service.assignRole(simulation, actor, id, assignment(role, type, scope));
-    }
-
-    @DeleteMapping("/{simulation}/people/{id}/roles")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    void removeRole(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @PathVariable String id,
-                    @RequestParam String role, @RequestParam String type, @RequestParam Optional<String> scope) {
-        service.removeRole(simulation, actor, id, assignment(role, type, scope));
-    }
-
-    private static boolean mayAdminister(Company company, String actor, String action) {
-        return company.decide(new Request(actor, action, Optional.empty(), Optional.empty(), LocalDate.now()),
-                Mode.STANDARD).decision() == Decision.PERMIT;
-    }
-
-    private static RoleAssignment assignment(String role, String type, Optional<String> scope) {
-        for (var known : ScopeType.values())
-            if (known.name().equalsIgnoreCase(type)) return new RoleAssignment(role, known, scope);
-        throw new IllegalArgumentException("Unknown role type " + type);
+    private static RoleAssignment assignment(String employee, String role, ScopeType type, String scope) {
+        needs(employee, "employee");
+        needs(role, "role");
+        needs(type, "scopeType");
+        return new RoleAssignment(role, type, Optional.ofNullable(scope));
     }
 
     private static void needs(Object value, String field) {
