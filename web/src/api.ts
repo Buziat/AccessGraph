@@ -84,13 +84,24 @@ export type Company = {
   documents: Record<string, DocumentDetails> | null;
   documentTypes: string[];
   sensitivities: string[];
-  policies: { id: string; name: string; kind: 'REQUIREMENT' | 'GRANT'; enabled: boolean }[] | null;
+  policies: { id: string; enabled: boolean; text: PolicyText }[] | null;
+  /** The documents a policy can name. */
+  documentNames: Record<string, string> | null;
   /** The roles this person may give out. */
   assignableRoles: string[];
   /** The requests this person can answer or made themselves. */
   requests: PendingRequest[];
 };
+/** The stored logic of a policy, put into words by the server. */
+export type PolicyText = { name: string; kind: 'REQUIREMENT' | 'GRANT'; applies: string; condition: string };
+export type Who = {
+  type: 'EVERYONE' | 'ROLE' | 'DEPARTMENT' | 'PROJECT' | 'DOCUMENT_DEPARTMENT' | 'DOCUMENT_PROJECT' | 'ATTRIBUTE';
+  id?: string;
+  where?: ScopeType;
+};
+export type Which = { type: 'ALL' | 'TYPE' | 'SENSITIVITY' | 'DOCUMENT'; value?: string };
 export type Change =
+  | { type: 'write_policy'; only: boolean; who: Who; actions: string[]; documents: Which }
   | { type: 'move_department'; department: string; parent: string | null }
   | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
   | { type: 'set_giving'; employee: string; roles: string[] }
@@ -129,6 +140,7 @@ export type Effect = {
 export type Preview = {
   effects: Effect[];
   waiting: { request: string; approvers: string[] }[];
+  policy: PolicyText | null;
   partial: boolean;
   token: string;
 };

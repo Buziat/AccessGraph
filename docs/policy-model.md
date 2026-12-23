@@ -56,7 +56,7 @@ Reading is strict, so an unexpected field is an error. Saving then checks every 
 
 **Why the check matters.** Suppose a requirement targets documents whose sensitivity is "restrcted". It would never apply, and access it should block would be allowed with no error. A typo in a grant only denies access, which someone would notice.
 
-**Known gap.** The check does not know which roles, departments and projects exist, so a misspelled role id is accepted and never matches. The policy builder should offer these as choices.
+**Known gap.** The check does not know which roles, departments and projects exist, so a misspelled role id is accepted and never matches. A policy written as a sentence cannot have this problem, because its blanks are choices and the server checks them again. It remains for logic sent directly to the API. The confirmation then says that the role does not exist.
 
 Policies can be nested 200 levels deep. The logic has no limit, but JSON parsers do. Saving reports the limit and never shortens a policy.
 

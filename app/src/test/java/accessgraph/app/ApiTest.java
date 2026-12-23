@@ -737,6 +737,78 @@ class ApiTest {
                 person(null, "Yan", "sales", trained), "{\"type\":\"remove_person\",\"person\":\"henry\"}")) expectChange(403, "hana", change);
     }
 
+    private static String sentence(boolean only, String who, String actions, String documents) {
+        return "{\"type\":\"write_policy\",\"only\":" + only + ",\"who\":{" + who + "},\"actions\":[" + actions + "],\"documents\":{" + documents + "}}";
+    }
+
+    /** Step 22. The confirmation shows the words and the logic, and nothing applies before it. */
+    @Test
+    void policiesAreWrittenAsSentences() throws Exception {
+        var omarReads = sentence(false, "\"type\":\"PROJECT\",\"id\":\"kiwi\"", "\"read\"", "\"type\":\"DOCUMENT\",\"value\":\"forecast\"");
+        expectChange(403, "sally", omarReads);
+        var shown = preview("bob", omarReads).body();
+        assertEquals("Members of Kiwi can read the document Sales Forecast", shown.get("policy").get("name").stringValue());
+        assertEquals("GRANT", shown.get("policy").get("kind").stringValue());
+        assertEquals("the action is read\nAND the document is Sales Forecast", shown.get("policy").get("applies").stringValue());
+        assertEquals("the person’s projects include Kiwi", shown.get("policy").get("condition").stringValue());
+        assertEquals(1, shown.get("effects").size());
+        assertEquals("[\"discover\",\"read\"]", shown.get("effects").get(0).get("gained").toString());
+        assertEquals("DENY", decision("bob", "omar", "read", "forecast"));
+        assertEquals(204, confirm("bob", omarReads, shown.get("token").stringValue()).status());
+        assertEquals("PERMIT", decision("bob", "omar", "read", "forecast"));
+        assertEquals(List.of("Added the policy “Members of Kiwi can read the document Sales Forecast” / Bob"), history("Added the policy"));
+        var again = preview("bob", omarReads);
+        assertEquals(400, again.status());
+        assertTrue(again.body().toString().contains("already exists as “Members of Kiwi"), again.body()::toString);
+
+        // A limit takes away. It cannot give Hana anything, although she has the training.
+        var limit = sentence(true, "\"type\":\"DEPARTMENT\",\"id\":\"sales\"", "\"discover\"", "\"type\":\"DOCUMENT\",\"value\":\"forecast\"");
+        assertEquals("REQUIREMENT", preview("bob", limit).body().get("policy").get("kind").stringValue());
+        expectChange(204, "bob", limit);
+        assertTrue(!documents("omar").toString().contains("forecast"), "hidden again");
+
+        // Turning a policy on or off shows its logic too. Other changes have none.
+        var policies = send("GET", simulation + "/administration", "bob", null).body().get("policies");
+        var last = policies.get(policies.size() - 1);
+        assertEquals("Only members of Sales, or of a department below it, can see, read or approve the document Sales Forecast", last.get("text").get("name").stringValue());
+        var off = "{\"type\":\"enable_policy\",\"policy\":\"" + last.get("id").stringValue() + "\",\"enabled\":false}";
+        assertEquals(last.get("text"), preview("bob", off).body().get("policy"));
+        expectChange(204, "bob", off);
+        assertEquals("PERMIT", decision("bob", "omar", "read", "forecast"));
+        assertTrue(preview("bob", move("backend", "sales")).body().get("policy").isNull());
+
+        expectChange(400, "bob", omarReads.replace("kiwi", "kiwis"));
+        expectChange(400, "bob", omarReads.replace("[\"read\"]", "[]"));
+        expectChange(400, "bob", omarReads.replace("\"PROJECT\"", "\"PROJECTS\""));
+        expectChange(400, "bob", omarReads.replace(",\"id\":\"kiwi\"", ""));
+        expectChange(400, "bob", "{\"type\":\"write_policy\"}");
+    }
+
+    /** Someone trusted with policies, and not with inspecting access, learns no name of a hidden document from them. */
+    @Test
+    void policiesDoNotGiveAwayHiddenDocuments() throws Exception {
+        var hidden = sentence(false, "\"type\":\"PROJECT\",\"id\":\"kiwi\"", "\"read\"", "\"type\":\"DOCUMENT\",\"value\":\"forecast\"");
+        expectChange(204, "bob", hidden);
+        expectChange(204, "bob", policy("policies", """
+                {"name": "HR edits policies", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_policies"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "maya"}}}"""));
+        var maya = send("GET", simulation + "/administration", "maya", null).body();
+        assertEquals("{\"handbook\":\"Employee Handbook\"}", maya.get("documentNames").toString());
+        assertTrue(!maya.toString().contains("Forecast"), "in the list");
+        assertTrue(maya.toString().contains("hidden from you or does not exist"));
+        var refused = preview("maya", hidden.replace("kiwi", "banana"));
+        assertEquals(400, refused.status());
+        assertEquals(preview("maya", hidden.replace("forecast", "nonsense")).body().toString().replace("nonsense", "forecast"), refused.body().toString());
+        // Writing the logic directly is no way around it either.
+        var direct = policy("guess", """
+                {"name": "Guess", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "equal", "right": {"value": "forecast"}},
+                 "condition": {"type": "has_items", "list": {"value": [true]}}}""");
+        assertEquals(preview("maya", direct.replace("forecast", "nonsense")).body().get("policy"), preview("maya", direct).body().get("policy"));
+        expectChange(204, "maya", hidden.replace("forecast", "handbook"));
+    }
+
     @Test
     void previewShowsTheEffectsAndSavesNothing() throws Exception {
         var shown = preview("bob", move("backend", "operations")).body();

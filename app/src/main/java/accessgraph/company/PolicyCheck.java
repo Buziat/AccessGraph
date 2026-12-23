@@ -69,6 +69,8 @@ final class PolicyCheck {
             entry("request.higher_up", Shape.listOf(TEXT)),
             entry("request.date", Shape.of(Type.DATE)));
 
+    static Set<String> facts() { return FACTS.keySet(); }
+
     private final Map<String, AttributeDefinition> attributes;
     private final Set<String> dependencies = new HashSet<>();
 

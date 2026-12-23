@@ -37,6 +37,8 @@ import accessgraph.company.CompanyService;
 import accessgraph.company.CompanyStore;
 import accessgraph.company.History;
 import accessgraph.company.PolicyJson;
+import accessgraph.company.PolicySentence;
+import accessgraph.company.PolicyText;
 import accessgraph.company.Preview;
 
 /**
@@ -69,6 +71,7 @@ public class CompanyController {
         @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
         @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
         @JsonSubTypes.Type(value = GivingBody.class, name = "set_giving"),
+        @JsonSubTypes.Type(value = WriteBody.class, name = "write_policy"),
         @JsonSubTypes.Type(value = PolicyBody.class, name = "save_policy"),
         @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy"),
         @JsonSubTypes.Type(value = PersonBody.class, name = "save_person"),
@@ -100,6 +103,11 @@ public class CompanyController {
             needs(employee, "employee");
             return new Change.SetGiving(employee, ids(roles, "roles"));
         }
+    }
+
+    /** A policy written by filling in the blanks. PolicyBody takes any logic instead. */
+    public record WriteBody(boolean only, PolicySentence.Who who, List<String> actions, PolicySentence.Documents documents) implements ChangeBody {
+        public Change toChange() { return new Change.WritePolicy(new PolicySentence(only, who, actions, documents)); }
     }
 
     public record PolicyBody(String id, String name, Kind kind, Boolean enabled, JsonNode applies, JsonNode condition)
@@ -182,18 +190,19 @@ public class CompanyController {
     /** An entry about a role or a right is in effect until that role or right is taken away. Only the latest one counts. */
     public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
                             String person, String role, ScopeType scopeType, String scope, boolean inEffect) {}
-    public record PolicyView(String id, String name, Kind kind, boolean enabled) {}
+    public record PolicyView(String id, boolean enabled, PolicyText text) {}
     /** The roles, and the ones they may give out, need the right to assign roles. The rest needs the right to edit people or attributes. */
     public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> mayGive, Set<String> departments, Set<String> projects,
                                 Map<String, Object> attributes) {}
     /**
-     * What the administration screens need. A part is null when this person may not use it.
+     * What the administration screens need. A part is null when this person may not use it. The document names are the
+     * choices for a policy.
      * Assignable roles are the ones this person may give out.
      */
     public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
-                                 List<PolicyView> policies, List<String> assignableRoles,
+                                 List<PolicyView> policies, Map<String, String> documentNames, List<String> assignableRoles,
                                  List<PendingView> requests) {}
     public record Problem(String message, Result explanation) {}
 
@@ -295,11 +304,15 @@ public class CompanyController {
                 .sorted(Comparator.comparing(PendingView::steppingIn).thenComparing(PendingView::text).thenComparing(PendingView::employee)).toList();
         // Someone who only answers requests needs none of the lists that fill the forms.
         if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
-                null, null, List.of(), List.of(), null, List.of(), requests);
+                null, null, List.of(), List.of(), null, null, List.of(), requests);
+        boolean policies = allowed.contains("edit_policies");
+        var names = new TreeMap<String, String>();
+        documents.forEach((id, document) -> names.put(id, document.name()));
         return new Administration(company.departments(), company.projects(), company.roles(), details,
-                people ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
-                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !allowed.contains("edit_policies") ? null
-                        : company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(), r.enabled())).toList(),
+                people || policies ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
+                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
+                        : company.rules().stream().map(r -> new PolicyView(r.id(), r.enabled(), PolicyText.of(r, company, documents.keySet()))).toList(),
+                policies ? names : null,
                 company.assignableRoles(actor, today), requests);
     }
 

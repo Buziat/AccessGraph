@@ -12,13 +12,13 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Who would gain or lose access. The token identifies this change with exactly these effects. Confirming
- * sends it back, so a confirmation cannot apply to effects that nobody was shown.
+ * Who would gain or lose access. The policy is null unless the change adds or alters one. The token identifies this
+ * change with exactly what is shown. Confirming sends it back, so a confirmation cannot apply to something nobody was shown.
  *
  * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
  * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
-public record Preview(List<Effect> effects, List<Waiting> waiting, boolean partial, String token) {
+public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText policy, boolean partial, String token) {
     /** The document is null when the effect concerns administering the company. Roles and places are listed by name. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
@@ -49,7 +49,9 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, boolean parti
                 .map(r -> new Waiting(after.describe(r), after.approvers(r.ask(), date).stream()
                         .map(id -> after.employees().get(id).name()).toList()))
                 .sorted(Comparator.comparing(Waiting::request)).toList();
-        return new Preview(List.copyOf(effects), waiting, partial, token(change, effects, waiting));
+        // Shows the logic of a policy that is new or different, so that it can be compared with the words.
+        var policy = after.rules().stream().filter(r -> !before.rules().contains(r)).findFirst().map(r -> PolicyText.of(r, after, documents)).orElse(null);
+        return new Preview(List.copyOf(effects), waiting, policy, partial, token(change, effects, waiting, policy));
     }
 
     private static TreeSet<String> union(Set<String> before, Set<String> after) {
@@ -87,10 +89,10 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, boolean parti
     }
 
     /** A fingerprint, not a secret. Permission is checked separately when the change is confirmed. */
-    private static String token(Change change, List<Effect> effects, List<Waiting> waiting) {
+    private static String token(Change change, List<Effect> effects, List<Waiting> waiting, PolicyText policy) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest((change + "\n" + effects + "\n" + waiting).getBytes(StandardCharsets.UTF_8)));
+                    .digest((change + "\n" + effects + "\n" + waiting + "\n" + policy).getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

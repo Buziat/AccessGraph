@@ -74,6 +74,23 @@ public sealed interface Change {
         public Company applyTo(Company company, Context context) { return company.setGiving(employee, Set.copyOf(roles)); }
     }
 
+    /** Adds the policy that a filled-in sentence stands for. */
+    record WritePolicy(PolicySentence sentence) implements Change {
+        public String action() { return "edit_policies"; }
+        public Optional<String> document() {
+            return Optional.of(sentence.documents()).filter(d -> d.type() == PolicySentence.DocumentsType.DOCUMENT).map(PolicySentence.Documents::value);
+        }
+
+        public Company applyTo(Company company, Context context) {
+            var rule = sentence.toRule(context.newId(), company);
+            company.rules().stream().filter(r -> r.kind() == rule.kind() && r.applies().equals(rule.applies()) && r.condition().equals(rule.condition()))
+                    .findFirst().ifPresent(same -> {
+                        throw new IllegalArgumentException("This policy already exists as “" + same.name() + "”" + (same.enabled() ? "" : ". It is turned off"));
+                    });
+            return company.savePolicy(rule);
+        }
+    }
+
     record SavePolicy(Rule rule) implements Change {
         public String action() { return "edit_policies"; }
         public Company applyTo(Company company, Context context) { return company.savePolicy(rule); }

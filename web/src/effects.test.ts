@@ -39,10 +39,10 @@ test('effects read as sentences', () => {
 });
 
 test('a partial preview never claims that nothing changes', () => {
-  expect(summary({ effects: [], waiting: [], partial: false, token: '' })).toBe('Nobody’s access changes today.');
-  expect(summary({ effects: [], waiting: [], partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, partial: false, token: '' })).toBe('Nobody’s access changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
   const effects = [effect('a', 'Alex', 'Plan', ['read'], []), effect('a', 'Alex', 'Budget', ['read'], [])];
-  expect(summary({ effects, waiting: [], partial: false, token: '' })).toBe('This changes access for 1 person.');
+  expect(summary({ effects, waiting: [], policy: null, partial: false, token: '' })).toBe('This changes access for 1 person.');
 });
 
 test('people with the same name stay separate, and a mixed effect shows both sides', () => {

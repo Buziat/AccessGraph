@@ -3,6 +3,7 @@ import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
 import { approval, byPerson, summary } from './effects';
+import { Logic, Policies } from './Policies';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
 
@@ -339,47 +340,6 @@ function GivingForm({ person, company, propose }: { person: string; company: Com
   );
 }
 
-function Policies({ company, propose }: { company: Company; propose: Propose }) {
-  const group = (kind: 'REQUIREMENT' | 'GRANT', title: string, note: string) => (
-    <>
-      <h3>
-        {title} <span className="detail">{note}</span>
-      </h3>
-      <ul className="rows">
-        {(company.policies ?? [])
-          .filter((p) => p.kind === kind)
-          .map((p) => (
-            <li key={p.id} className={p.enabled ? undefined : 'off'}>
-              <span>
-                {p.name}
-                {!p.enabled && <span className="detail"> (off)</span>}
-              </span>
-              <button
-                aria-label={`Turn ${p.enabled ? 'off' : 'on'} ${p.name}`}
-                onClick={() =>
-                  propose(`Turn ${p.enabled ? 'off' : 'on'} “${p.name}”`, {
-                    type: 'enable_policy',
-                    policy: p.id,
-                    enabled: !p.enabled,
-                  })
-                }
-              >
-                Turn {p.enabled ? 'off' : 'on'}
-              </button>
-            </li>
-          ))}
-      </ul>
-    </>
-  );
-  return (
-    <section aria-labelledby="policies">
-      <h2 id="policies">Policies</h2>
-      {group('REQUIREMENT', 'Required rules', 'Everyone must meet the ones that apply.')}
-      {group('GRANT', 'Ways to get access', 'One match is enough.')}
-    </section>
-  );
-}
-
 type ConfirmProps = { simulation: string; viewAs: string; proposal: Proposal; onClose: () => void; onChanged: () => void };
 
 /** Nothing can be saved from here until the server has said what the change would do. */
@@ -433,6 +393,19 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
         </p>
       )}
       {!preview && !message && <p>Working out the effects…</p>}
+      {preview?.policy && (
+        <div className="translation">
+          <h3>In words</h3>
+          <p>{preview.policy.name}.</p>
+          <h3>What the engine checks</h3>
+          <Logic policy={preview.policy} />
+          <p className="detail">
+            {preview.policy.kind === 'GRANT'
+              ? 'This can only give access. Required rules can still refuse it.'
+              : 'This can only take access away. It gives nobody anything new.'}
+          </p>
+        </div>
+      )}
       {preview && <p>{summary(preview)}</p>}
       {preview?.waiting.map((w) => (
         <p key={w.request} className="missing">

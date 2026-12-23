@@ -70,6 +70,7 @@ public class CompanyService {
             case Change.AssignRole assign -> saveRole(simulation, assign.employee(), assign.role(), after);
             case Change.RemoveRole remove -> store.removeRole(simulation, remove.employee(), remove.role());
             case Change.SetGiving set -> store.saveGiving(simulation, set.employee(), after.employees().get(set.employee()).mayGive());
+            case Change.WritePolicy write -> store.savePolicy(simulation, after.rules().getLast());
             case Change.SavePolicy save -> store.savePolicy(simulation, save.rule());
             case Change.EnablePolicy enable -> store.savePolicy(simulation, enable.changed(company));
             case Change.SavePerson save -> savePerson(simulation, added(save.person(), company.employees(), after.employees()), after);

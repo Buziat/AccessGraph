@@ -184,6 +184,36 @@ The accepted cost is that Human Resources can skip training for others, and rene
 
 In a real company the training system would record completion with no person involved. The separate right allows that. An account that has only this right can change attributes and nothing else about a person.
 
+## 13. Policies are written as sentences and confirmed as logic
+
+**Step 22 decision.** An administrator writes a policy by filling in the blanks of a sentence. The confirmation shows the sentence and the logic it became, and the administrator approves or denies it there. A wrong policy is worse than one that cannot be written. Someone who is refused will say so, and someone with too much access may not.
+
+A sentence says who can do what with which documents. Every blank is a list of choices.
+
+| Sentence | Becomes |
+| --- | --- |
+| People with a role can … | A grant. The role counts in the document's project, in the department that owns it or one above, or across the company. |
+| Members of … can … | A grant. The blank names a department or project, or whichever one the document belongs to. |
+| Everyone can … | A grant. |
+| Only people with a role can … | A requirement. It takes access away and gives none. |
+| Only members of … can … | A requirement. |
+| Only people with a completed record can … | A requirement. |
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Build the conditions with AND, OR and NOT | It can express everything, and mistakes are easier to make and harder to see. |
+| Start from ready-made templates only | Safe, but every new need would take a code change. |
+
+**The logic shown is the logic that runs.** It is written from the stored conditions and never from the sentence. If the translation were wrong, the two would disagree on the screen. Every existing policy shows its logic the same way. The preview also lists who gains or loses access.
+
+The accepted cost is that some policies do not fit a sentence, such as one that needs a role and a training record together. Two policies often solve this, one with "can" and one with "only". For the rest, the API still accepts any logic, and shows it before confirming.
+
+- **"Only … can see" also limits reading and approving.** Whoever can use a document can see it, so limiting sight alone would hide nothing.
+- **Leads and managers of a project approve for that project.** For a document that two projects share, a role in one does not approve on behalf of the other.
+- **The same policy cannot be added twice.** Turning one copy off would otherwise appear to do nothing.
+- **Policies do not reveal hidden documents.** Someone who may edit policies and may not inspect access sees neither the document’s name nor the policy’s, because the policy’s name contains it.
+- **A policy is turned off, not deleted.** It can be turned on again, and the history stays complete.
+
 ## Acceptance examples
 
 These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.
