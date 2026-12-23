@@ -1,6 +1,7 @@
 package accessgraph.company;
 
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -22,7 +23,7 @@ public class CompanyService {
         private final transient Result result;
 
         AccessDenied(String actor, String action, Result result) {
-            super(actor + " may not " + action.replace('_', ' '));
+            super(actor + " may not " + action);
             this.result = result;
         }
 
@@ -66,6 +67,7 @@ public class CompanyService {
             case Change.MoveDepartment move -> store.moveDepartment(simulation, move.department(), move.parent());
             case Change.AssignRole assign -> store.assignRole(simulation, assign.employee(), assign.role());
             case Change.RemoveRole remove -> store.removeRole(simulation, remove.employee(), remove.role());
+            case Change.DelegateRoles delegate -> store.delegateRoles(simulation, delegate.role(), new HashSet<>(delegate.assignable()));
             case Change.SavePolicy save -> store.savePolicy(simulation, save.rule());
             case Change.EnablePolicy enable -> store.savePolicy(simulation, enable.changed(company));
             case Change.SavePerson save -> store.savePerson(simulation, save.person().orElseGet(CompanyService::newId), save.changed(company));
@@ -80,7 +82,7 @@ public class CompanyService {
     /** Checks everything about a change and works out its effects. */
     private static Preview check(Company company, String actor, Change change) {
         var today = LocalDate.now();
-        require(company, actor, change.action());
+        require(company, actor, change.action(), change.assignedRole());
         // Someone with limited rights cannot edit a document they cannot see, or learn from the refusal that it exists.
         change.document().ifPresent(id -> {
             if (!company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))
@@ -101,8 +103,11 @@ public class CompanyService {
     }
 
     /** Throws unless a policy or the protected administrator rule allows the action. */
-    public static void require(Company company, String actor, String action) {
-        var result = company.decide(new Request(actor, action, Optional.empty(), Optional.empty(), LocalDate.now()), Mode.EXPLAIN);
-        if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, action, result);
+    public static void require(Company company, String actor, String action) { require(company, actor, action, Optional.empty()); }
+
+    private static void require(Company company, String actor, String action, Optional<String> role) {
+        var result = company.decide(new Request(actor, action, Optional.empty(), Optional.empty(), role, LocalDate.now()), Mode.EXPLAIN);
+        if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, role
+                .map(id -> "give out or take away the role " + company.roles().get(id).name()).orElse(action.replace('_', ' ')), result);
     }
 }

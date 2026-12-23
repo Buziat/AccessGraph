@@ -7,7 +7,6 @@ const VERBS: Record<string, string> = {
   discover: 'see',
   read: 'read',
   approve: 'approve',
-  assign_roles: 'assign roles',
   edit_documents: 'manage documents',
   edit_organization: 'change departments',
   edit_people: 'manage people',
@@ -26,6 +25,17 @@ function list(words: string[], last: string): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)}`;
 }
 
+/** The server lists each role that someone may give out as an action of its own. */
+const GIVE_ROLE = 'assign_role:';
+
+function sentences(start: string, last: string, actions: string[], subject: string): string[] {
+  const words = actions.filter((a) => !a.startsWith(GIVE_ROLE)).map((a) => VERBS[a] ?? a);
+  const roles = actions.filter((a) => a.startsWith(GIVE_ROLE)).map((a) => a.slice(GIVE_ROLE.length));
+  const found = words.length > 0 ? [`${start} ${list(words, last)}${subject}`] : [];
+  if (roles.length > 0) found.push(`${start} give out the ${roles.length === 1 ? 'role' : 'roles'} ${list(roles, last)}`);
+  return found;
+}
+
 export function byPerson(effects: Effect[]): PersonEffects[] {
   const people = new Map<string, PersonEffects>();
   for (const effect of effects) {
@@ -33,9 +43,8 @@ export function byPerson(effects: Effect[]): PersonEffects[] {
     const person = people.get(effect.employee) ?? { person: effect.name, lines: [] };
     people.set(effect.employee, person);
     const subject = effect.documentName ? ` ${effect.documentName}` : '';
-    const words = (actions: string[]) => actions.map((a) => VERBS[a] ?? a);
-    if (effect.gained.length > 0) person.lines.push({ text: `Can now ${list(words(effect.gained), 'and')}${subject}`, tone: 'good' });
-    if (effect.lost.length > 0) person.lines.push({ text: `Can no longer ${list(words(effect.lost), 'or')}${subject}`, tone: 'bad' });
+    for (const text of sentences('Can now', 'and', effect.gained, subject)) person.lines.push({ text, tone: 'good' });
+    for (const text of sentences('Can no longer', 'or', effect.lost, subject)) person.lines.push({ text, tone: 'bad' });
   }
   return [...people.values()];
 }

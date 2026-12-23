@@ -43,10 +43,15 @@ export type Company = {
   documentTypes: string[];
   sensitivities: string[];
   policies: { id: string; name: string; kind: 'REQUIREMENT' | 'GRANT'; enabled: boolean }[] | null;
+  /** The roles this person may give out. */
+  assignableRoles: string[];
+  /** For each role, the roles its holders may give out. Leaves out the administrator role, which cannot be delegated. */
+  delegations: Record<string, string[]> | null;
 };
 export type Change =
   | { type: 'move_department'; department: string; parent: string | null }
   | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
+  | { type: 'delegate_roles'; role: string; assignable: string[] }
   | { type: 'enable_policy'; policy: string; enabled: boolean }
   | {
       type: 'save_person';

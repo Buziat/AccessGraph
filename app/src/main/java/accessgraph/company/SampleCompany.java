@@ -29,8 +29,11 @@ public final class SampleCompany {
             Map.of("banana", new Project("Banana", Optional.of("backend")),
                 "kiwi", new Project("Kiwi", Optional.of("backend")),
                 "hermes", new Project("Hermes", Optional.of("sales"))),
-            Map.of("administrator", "Administrator", "hr", "Human Resources", "software-engineer", "Software Engineer",
-                "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
+            // Human Resources starts with two roles that open nothing by themselves. Manager and Lead do.
+            Map.of("administrator", new Role("Administrator", Set.of()),
+                "hr", new Role("Human Resources", Set.of("contributor", "software-engineer")),
+                "software-engineer", new Role("Software Engineer", Set.of()), "manager", new Role("Manager", Set.of()),
+                "lead", new Role("Lead", Set.of()), "contributor", new Role("Contributor", Set.of())),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
             // Bob's training record is missing. He can administer the company and still cannot read internal documents.
             Map.of("bob", new Employee("Bob", Set.of("operations"), Set.of(), List.of(
@@ -90,9 +93,14 @@ public final class SampleCompany {
             new Rule("project-read", "Project members read", Kind.GRANT, true, action("read"), sharesProject),
             new Rule("lead-approve", "Project leads approve for their project", Kind.GRANT, true, action("approve"),
                 role("lead", "project", EQUAL, new Attribute("request.project"))),
-            new Rule("hr-people", "Human Resources manages people and roles", Kind.GRANT, true, action("edit_people", "assign_roles"),
+            new Rule("hr-people", "Human Resources manages people", Kind.GRANT, true, action("edit_people"),
                 new AnyItem(new Attribute("user.roles"), new And(List.of(
                     new Compare(new ItemField("role"), EQUAL, new Literal("hr")),
+                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))),
+            // Step 18. Each role lists the roles its holders may give out. An administrator edits those lists.
+            new Rule("role-givers", "Some roles can give out other roles", Kind.GRANT, true, action(Company.ASSIGN_ROLES),
+                new AnyItem(new Attribute("user.roles"), new And(List.of(
+                    new Compare(new ItemField("role"), IN, new Attribute("request.role_givers")),
                     new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))));
     }
 

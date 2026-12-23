@@ -141,6 +141,11 @@ class CompanyTest {
         rejects(() -> new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.empty()));
         rejects(() -> new RoleAssignment("manager", ScopeType.COMPANY, Optional.of("backend")));
 
+        rejects(() -> company.delegateRoles("hr", Set.of("administrator")));
+        rejects(() -> company.delegateRoles("hr", Set.of("missing")));
+        rejects(() -> company.delegateRoles("missing", Set.of("lead")));
+        rejects(() -> company.decide(new Request("maya", "assign_roles", Optional.empty(), Optional.empty(), SampleCompany.TODAY), Mode.STANDARD));
+
         // Custom values must match a definition.
         rejects(() -> with(company, "new", new Employee("New", Set.of(), Set.of(), List.of(), Map.of("undefined", 1))));
         rejects(() -> with(company, "new", new Employee("New", Set.of(), Set.of(), List.of(), Map.of("training_completed", "yes"))));

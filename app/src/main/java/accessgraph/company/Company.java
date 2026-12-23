@@ -24,7 +24,7 @@ import accessgraph.Facts;
  * One consistent snapshot of a fictional company. Turns a request into the facts that policies use.
  * Changes produce a new snapshot, so an earlier decision can always be replayed.
  */
-public record Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
+public record Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, Role> roles,
                       Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
                       Map<String, Resource> resources, List<Rule> rules) {
 
@@ -33,8 +33,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /** What someone can do with a document once they know about it. */
     public static final List<String> DOCUMENT_USES = List.of("read", "approve");
     public static final Set<String> DOCUMENT_ACTIONS = Set.of(DISCOVER, "read", "approve");
+    /** Asked about one role at a time. It covers giving the role out and taking it away. */
+    public static final String ASSIGN_ROLES = "assign_roles";
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
-            Set.of("edit_policies", "assign_roles", "edit_organization", "edit_people", "edit_documents", "inspect_access");
+            Set.of("edit_policies", ASSIGN_ROLES, "edit_organization", "edit_people", "edit_documents", "inspect_access");
     /** Fixed lists, so a misspelled type cannot slip past a requirement that names it. */
     public static final List<String> DOCUMENT_TYPES = List.of("budget", "design", "manual", "plan", "report");
     public static final List<String> SENSITIVITIES = List.of("public", "internal", "restricted");
@@ -49,6 +51,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
 
     /** The department that runs the project, if there is one. People from other departments can still join. */
     public record Project(String name, Optional<String> department) {}
+
+    /** Lists the roles that its holders may give out. A policy decides what that list is worth. */
+    public record Role(String name, Set<String> assignable) {
+        public Role { assignable = Set.copyOf(assignable); }
+    }
 
     /** Holds the role's id, so renaming a role cannot break a policy. Only a company-wide role has no scope. */
     public record RoleAssignment(String role, ScopeType type, Optional<String> scope) {
@@ -84,9 +91,14 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     /**
      * A document action names a resource. An administrative action concerns the whole company and names none.
      * The project is present when someone acts on behalf of one project, such as approving for Banana.
+     * The role is present when the action is assigning roles.
      */
     public record Request(String employee, String action, Optional<String> resource, Optional<String> project,
-                          LocalDate date) {}
+                          Optional<String> role, LocalDate date) {
+        public Request(String employee, String action, Optional<String> resource, Optional<String> project, LocalDate date) {
+            this(employee, action, resource, project, Optional.empty(), date);
+        }
+    }
 
     public Company {
         departments = Map.copyOf(departments);
@@ -99,6 +111,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
 
         for (var id : departments.keySet()) path(departments, id);
         for (var project : projects.values()) if (project.department().isPresent()) find(departments, project.department().get());
+        for (var role : roles.values()) for (var id : role.assignable()) {
+            find(roles, id);
+            if (id.equals(ADMINISTRATOR)) throw new IllegalArgumentException("Only an administrator can give out the administrator role");
+        }
         for (var employee : employees.values()) {
             for (var id : employee.departments()) find(departments, id);
             for (var id : employee.projects()) find(projects, id);
@@ -151,6 +167,8 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             throw new IllegalArgumentException("Unknown action " + request.action());
         if (forDocument != request.resource().isPresent())
             throw new IllegalArgumentException(request.action() + (forDocument ? " needs a document" : " does not take a document"));
+        if (request.action().equals(ASSIGN_ROLES) != request.role().isPresent())
+            throw new IllegalArgumentException(request.action() + (request.role().isPresent() ? " does not take a role" : " needs a role"));
         var facts = new HashMap<String, Object>();
 
         // Membership reaches up. Someone in Backend also belongs to Engineering.
@@ -165,6 +183,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
 
         facts.put("request.action", request.action());
         facts.put("request.date", request.date());
+        request.role().ifPresent(role -> {
+            find(roles, role);
+            facts.put("request.role_givers", roles.keySet().stream().filter(id -> roles.get(id).assignable().contains(role)).toList());
+        });
         if (forDocument) documentFacts(request.resource().get(), request.project(), facts);
         else {
             if (request.project().isPresent()) throw new IllegalArgumentException(request.action() + " does not take a project");
@@ -223,8 +245,17 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                 .anyMatch(action -> allowed(employee, action, resource, date).isPresent());
     }
 
+    /** For assigning roles, this means at least one role. */
     public boolean mayAdminister(String employee, String action, LocalDate date) {
+        if (action.equals(ASSIGN_ROLES)) return !assignableRoles(employee, date).isEmpty();
         return decide(new Request(employee, action, Optional.empty(), Optional.empty(), date), Mode.STANDARD).decision() == Decision.PERMIT;
+    }
+
+    /** The roles this person may give out and take away. A policy can never extend this to the administrator role. */
+    public List<String> assignableRoles(String employee, LocalDate date) {
+        return roles.keySet().stream().sorted().filter(role -> !role.equals(ADMINISTRATOR) || isAdministrator(employee))
+                .filter(role -> decide(new Request(employee, ASSIGN_ROLES, Optional.empty(), Optional.empty(), Optional.of(role), date),
+                        Mode.STANDARD).decision() == Decision.PERMIT).toList();
     }
 
     public boolean isAdministrator(String employee) {
@@ -232,6 +263,13 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     }
 
     public boolean hasAdministrator() { return employees.keySet().stream().anyMatch(this::isAdministrator); }
+
+    /** Replaces the list of roles that holders of this role may give out. */
+    public Company delegateRoles(String id, Set<String> assignable) {
+        var changed = new HashMap<>(roles);
+        changed.put(id, new Role(find(roles, id).name(), assignable));
+        return new Company(departments, projects, changed, attributes, employees, resources, rules);
+    }
 
     public Company assignRole(String employee, RoleAssignment role) {
         var assigned = new ArrayList<>(find(employees, employee).roles());

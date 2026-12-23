@@ -48,7 +48,8 @@ public class CompanyStore {
                         "parent_id", company.departments().get(id).parent().orElse(null))));
         company.projects().forEach((id, p) -> insert("projects", simulation, row("project_id", id, "name", p.name(),
                 "department_id", p.department().orElse(null))));
-        company.roles().forEach((id, name) -> insert("roles", simulation, row("role_id", id, "name", name)));
+        company.roles().forEach((id, r) -> insert("roles", simulation, row("role_id", id, "name", r.name())));
+        company.roles().forEach((id, r) -> delegateRoles(simulation, id, r.assignable()));
         company.attributes().forEach((key, a) -> insert("user_attribute_definitions", simulation, row(
                 "attribute_key", key, "label", a.label(), "value_type", a.type().name().toLowerCase(),
                 "item_type", a.itemType().map(t -> t.name().toLowerCase()).orElse(null),
@@ -105,6 +106,11 @@ public class CompanyStore {
                 .param("s", simulation).param("id", rule.id()).update();
         for (var key : dependencies) insert("policy_attribute_dependencies", simulation,
                 row("policy_id", rule.id(), "attribute_key", key));
+    }
+
+    @Transactional
+    public void delegateRoles(UUID simulation, String role, Set<String> assignable) {
+        replaceLinks(simulation, "role_delegations", "role_id", role, "assignable_role_id", assignable);
     }
 
     /** Creates or replaces everything about a person except their roles, which are assigned separately. */
@@ -199,7 +205,9 @@ public class CompanyStore {
                 row.getString("name"), Optional.ofNullable(row.getString("parent_id"))));
         var projects = map(simulation, "projects", "project_id", row -> new Project(
                 row.getString("name"), Optional.ofNullable(row.getString("department_id"))));
-        var roles = map(simulation, "roles", "role_id", row -> row.getString("name"));
+        var delegations = links(simulation, "role_delegations", "role_id", "assignable_role_id");
+        var roles = map(simulation, "roles", "role_id", row -> new Role(
+                row.getString("name"), delegations.getOrDefault(row.getString("role_id"), Set.of())));
         var attributes = attributes(simulation);
 
         // One query per table, then grouped here. Querying once per employee would slow down as the company grows.

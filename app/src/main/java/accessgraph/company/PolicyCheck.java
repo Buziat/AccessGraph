@@ -62,6 +62,8 @@ final class PolicyCheck {
             entry("request.action", Shape.oneOf(Stream.concat(Company.DOCUMENT_ACTIONS.stream(),
                     Company.ADMINISTRATIVE_ACTIONS.stream()).sorted().toArray(String[]::new))),
             entry("request.project", TEXT),
+            // The roles whose holders may give out the role being assigned.
+            entry("request.role_givers", Shape.listOf(TEXT)),
             entry("request.date", Shape.of(Type.DATE)));
 
     private final Map<String, AttributeDefinition> attributes;

@@ -4,7 +4,7 @@ import { ApiError } from './api';
 import type { Change, Company, Preview, RoleAssignment } from './api';
 import { byPerson, summary } from './effects';
 import { byName, type Propose } from './propose';
-import { Documents, People } from './Records';
+import { Choices, Documents, formKey, People } from './Records';
 
 type Proposal = { title: string; change: Change };
 type Props = { simulation: string; viewAs: string; loaded: number; permissions: string[]; onChanged: () => void };
@@ -39,6 +39,7 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
       {permissions.includes('edit_people') && <People company={company} propose={propose} />}
       {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
       {permissions.includes('edit_documents') && <Documents company={company} propose={propose} />}
+      {permissions.includes('edit_policies') && <Delegation company={company} propose={propose} />}
       {permissions.includes('edit_policies') && <Policies company={company} propose={propose} />}
       {proposal && (
         <Confirm
@@ -125,10 +126,11 @@ function Tree({ company, parent }: { company: Company; parent: string | null }) 
 
 function Roles({ company, propose }: { company: Company; propose: Propose }) {
   const people = byName(company.people);
-  const roles = Object.entries(company.roles).sort(([, a], [, b]) => a.localeCompare(b));
+  const roles = roleNames(company).filter(([id]) => company.assignableRoles.includes(id));
   const [chosen, setPerson] = useState(people[0]?.[0] ?? '');
   const person = company.people[chosen] ? chosen : (people[0]?.[0] ?? '');
-  const [role, setRole] = useState(roles[0]?.[0] ?? '');
+  const [chosenRole, setRole] = useState('');
+  const role = roles.some(([id]) => id === chosenRole) ? chosenRole : (roles[0]?.[0] ?? '');
   const [scope, setScope] = useState('COMPANY');
   const employee = company.people[person];
   const assigned = employee?.roles ?? [];
@@ -166,12 +168,14 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
         {assigned.map((r) => (
           <li key={describeRole(r)}>
             <span>{describeRole(r)}</span>
-            <button
-              aria-label={`Remove ${describeRole(r)}`}
-              onClick={() => propose(`Remove ${describeRole(r)} from ${employee?.name}`, roleChange('remove_role', r))}
-            >
-              Remove
-            </button>
+            {company.assignableRoles.includes(r.role) && (
+              <button
+                aria-label={`Remove ${describeRole(r)}`}
+                onClick={() => propose(`Remove ${describeRole(r)} from ${employee?.name}`, roleChange('remove_role', r))}
+              >
+                Remove
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -186,7 +190,7 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
         <label>
           Add
           <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {roles.map(([id, name]) => (
+            {roles.map(([id, { name }]) => (
               <option key={id} value={id}>
                 {name}
               </option>
@@ -216,6 +220,54 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
         <button>Preview</button>
       </form>
     </section>
+  );
+}
+
+const roleNames = (company: Company) =>
+  byName(Object.fromEntries(Object.entries(company.roles).map(([id, name]) => [id, { name }])));
+
+/** Sets which roles the holders of a role may give out. The administrator role is never offered. */
+function Delegation({ company, propose }: { company: Company; propose: Propose }) {
+  const delegations = company.delegations ?? {};
+  const roles = roleNames(company).filter(([id]) => id in delegations);
+  // Starts with a role that can already give out others, because that list is the one worth checking.
+  const [role, setRole] = useState(() => (roles.find(([id]) => delegations[id]?.length) ?? roles[0])?.[0] ?? '');
+  return (
+    <section aria-labelledby="delegation">
+      <h2 id="delegation">Who can give out roles</h2>
+      <label>
+        People with the role
+        <select value={role} onChange={(e) => setRole(e.target.value)}>
+          {roles.map(([id, { name }]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <DelegationForm key={formKey(role, delegations)} role={role} roles={roles} company={company} propose={propose} />
+    </section>
+  );
+}
+
+type DelegationProps = { role: string; roles: [string, { name: string }][]; company: Company; propose: Propose };
+
+function DelegationForm({ role, roles, company, propose }: DelegationProps) {
+  const [assignable, setAssignable] = useState(company.delegations?.[role] ?? []);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        propose(`Change which roles ${company.roles[role]} can give out`, { type: 'delegate_roles', role, assignable });
+      }}
+    >
+      <Choices title="Can give out and take away" options={roles} chosen={assignable} onChange={setAssignable} />
+      <p className="detail">
+        This counts only for people who hold the role across the company. They can give these roles to anyone, including
+        themselves.
+      </p>
+      <button>Preview</button>
+    </form>
   );
 }
 

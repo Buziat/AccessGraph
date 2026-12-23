@@ -12,6 +12,7 @@ Each simulation contains its own fictional company. Each relationship stays with
 | User and project | A user can join zero or more projects. A project can include many users. Project membership is independent of department membership. |
 | Project and department | A project can be run by one department, or by none. People from other departments can still join. This decides who sees that the project’s documents exist, and does not let anyone read them. Added in Step 15, after the diagram. |
 | User and role | A user can hold several roles. Each assignment connects one user and one role to exactly one scope, either the company, a specific department or a specific project. |
+| Role and role | A role can list other roles that its holders may give out and take away. The administrator role cannot be listed. Added in Step 18, after the diagram. |
 | Resource and owner | Every resource has exactly one owner within the simulation. The owner may be a user, department or project. Ownership supplies a fact to policies and does not grant access by itself. A resource can still be shared across projects. |
 | Resource and project | A resource can belong to zero or more projects. A project can contain many resources. The employee handbook can exist outside any project. |
 | Policy and resource | A policy can target resources by attributes or by explicit links. Multiple policies may apply to a resource. Default policies should be editable. |

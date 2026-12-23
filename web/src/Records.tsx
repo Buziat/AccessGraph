@@ -8,7 +8,7 @@ type Props = { company: Company; propose: Propose };
  * Identifies what a form is editing. When it changes, React starts the form again from the saved details.
  * The count empties the form after something is added, so a second click cannot add it twice.
  */
-const formKey = (id: string, records: Record<string, unknown>) =>
+export const formKey = (id: string, records: Record<string, unknown>) =>
   id ? id + JSON.stringify(records[id]) : `new ${Object.keys(records).length}`;
 
 /** Adds, edits and removes people. Roles are separate because they need another right. */
@@ -199,7 +199,7 @@ type ChoicesProps = {
   onChange: (chosen: string[]) => void;
 };
 
-function Choices({ title, options, chosen, onChange }: ChoicesProps) {
+export function Choices({ title, options, chosen, onChange }: ChoicesProps) {
   return (
     <fieldset>
       <legend>{title}</legend>

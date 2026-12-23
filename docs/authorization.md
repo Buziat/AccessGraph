@@ -85,7 +85,7 @@ Two limits apply. A preview covers access today, not what a change makes possibl
 
 ## 8. Show limited administrators a partial preview
 
-**Step 17 decision.** Someone may be allowed to make a change without being allowed to inspect everyone's access. Their preview shows only the effects on documents they can already see themselves. It never shows effects on administrative rights. In the sample company, Maya in Human Resources manages people and roles this way.
+**Step 17 decision.** Someone may be allowed to make a change without being allowed to inspect everyone's access. Their preview shows only the effects on documents they can already see themselves. It never shows effects on administrative rights. In the sample company, Maya in Human Resources manages people and some roles this way.
 
 - **The preview always says that it is partial.** Saying so only when something was left out would reveal that something was.
 - **The token covers only what was shown.** A token for all effects would let someone test guesses about a hidden document against it. It would also change when a hidden effect changed.
@@ -94,7 +94,26 @@ Two limits apply. A preview covers access today, not what a change makes possibl
 
 The accepted cost is that a limited administrator can give access without knowing it. Someone with full rights has to notice, which is one purpose of the planned audit log. One small leak remains. Removing a person who owns a document is refused, which tells a limited administrator that the person owns something.
 
-**Open question.** Someone who can assign roles can assign one to themselves. Only the administrator role is protected. Maya could make herself Manager of Engineering, or edit her own departments. This needs a decision.
+## 9. Limit which roles someone can give out
+
+**Step 18 decision.** Each role lists the roles its holders may give out and take away. An administrator edits the lists. In the sample company, Human Resources starts with Contributor and Software Engineer, which open nothing by themselves.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Nobody changes their own roles | Stops one person acting alone. Two people can give each other what they want. |
+| A second person approves each change | Slow for routine work. Two people working together could still approve each other. |
+
+- **The list covers everyone.** It limits what Maya gives to anyone, so an accomplice does not help.
+- **A policy uses the list.** The fact `request.role_givers` holds the roles that may give out the one being assigned. The default grant checks it, and a refusal can be explained like any other.
+- **Only company-wide holders count.** Someone in Human Resources for one department cannot use the list.
+- **The administrator role is never on a list.** The application and the database both refuse it.
+- **Previews name the roles.** Changing a list shows who can now give out which role.
+
+The accepted cost is upkeep, and waiting for an administrator whenever a role is not on the list. A list also limits which role is given, not where. If Lead is on it, Maya can appoint a lead of any project, including herself.
+
+**Lists can chain.** If Human Resources may give out Lead, and Lead may give out Manager, Maya can make herself a company-wide Lead and then a Manager. The preview shows only the first link.
+
+**Open question.** Roles are not the only source of access. Maya can edit people, so she can add herself to Backend and Kiwi and then read their documents, including a restricted one. This needs a decision.
 
 ## Acceptance examples
 

@@ -54,13 +54,15 @@ public class CompanyController {
     public record AttributeView(String label, Object value) {}
     public record Profile(String name, List<String> departments, List<String> projects, List<RoleView> roles,
                           List<AttributeView> attributes) {}
-    public record Question(String employee, String action, String resource, String project, Mode mode) {}
+    /** The role is needed only when the action is assigning roles. */
+    public record Question(String employee, String action, String resource, String project, String role, Mode mode) {}
     /** The type says which change this is. A field that belongs to another type is an error. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes({
         @JsonSubTypes.Type(value = MoveBody.class, name = "move_department"),
         @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
         @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
+        @JsonSubTypes.Type(value = DelegateBody.class, name = "delegate_roles"),
         @JsonSubTypes.Type(value = PolicyBody.class, name = "save_policy"),
         @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy"),
         @JsonSubTypes.Type(value = PersonBody.class, name = "save_person"),
@@ -82,6 +84,14 @@ public class CompanyController {
 
     public record RemoveBody(String employee, String role, ScopeType scopeType, String scope) implements ChangeBody {
         public Change toChange() { return new Change.RemoveRole(employee, assignment(employee, role, scopeType, scope)); }
+    }
+
+    /** The complete list of roles that holders of this role may give out. It replaces the current one. */
+    public record DelegateBody(String role, List<String> assignable) implements ChangeBody {
+        public Change toChange() {
+            needs(role, "role");
+            return new Change.DelegateRoles(role, ids(assignable, "assignable"));
+        }
     }
 
     public record PolicyBody(String id, String name, Kind kind, Boolean enabled, JsonNode applies, JsonNode condition)
@@ -150,11 +160,14 @@ public class CompanyController {
     /** Roles need the right to assign them. Everything after them needs the right to edit people. */
     public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> departments, Set<String> projects,
                                 Map<String, Object> attributes) {}
-    /** What the administration screens need. A part is null when this person may not use it. */
+    /**
+     * What the administration screens need. A part is null when this person may not use it.
+     * Assignable roles are the ones this person may give out. Delegations say the same for the holders of each role.
+     */
     public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                                  Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
-                                 List<PolicyView> policies) {}
+                                 List<PolicyView> policies, List<String> assignableRoles, Map<String, Set<String>> delegations) {}
     public record Problem(String message, Result explanation) {}
 
     private final CompanyStore store;
@@ -197,7 +210,7 @@ public class CompanyController {
         return new Profile(person.name(),
                 person.departments().stream().map(id -> company.departments().get(id).name()).sorted().toList(),
                 person.projects().stream().map(id -> company.projects().get(id).name()).sorted().toList(),
-                person.roles().stream().map(role -> new RoleView(company.roles().get(role.role()), switch (role.type()) {
+                person.roles().stream().map(role -> new RoleView(company.roles().get(role.role()).name(), switch (role.type()) {
                     case COMPANY -> null;
                     case DEPARTMENT -> company.departments().get(role.scope().orElseThrow()).name();
                     case PROJECT -> company.projects().get(role.scope().orElseThrow()).name();
@@ -233,7 +246,7 @@ public class CompanyController {
                 && !company.mayAdminister(actor, "inspect_access", LocalDate.now()))
             throw new IllegalArgumentException("Unknown id " + question.resource());
         return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
-                Optional.ofNullable(question.project()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
+                Optional.ofNullable(question.project()), Optional.ofNullable(question.role()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
     }
 
     /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
@@ -250,10 +263,18 @@ public class CompanyController {
                 people ? e.departments() : null, people ? e.projects() : null, people ? e.custom() : null)));
         var documents = new TreeMap<>(company.resources());
         documents.keySet().removeIf(id -> !allowed.contains("inspect_access") && !company.canSee(actor, id, today));
-        return new Administration(company.departments(), company.projects(), company.roles(), details,
+        boolean policies = allowed.contains("edit_policies");
+        var names = new TreeMap<String, String>();
+        var delegations = new TreeMap<String, Set<String>>();
+        company.roles().forEach((id, role) -> {
+            names.put(id, role.name());
+            if (!id.equals(Company.ADMINISTRATOR)) delegations.put(id, role.assignable());
+        });
+        return new Administration(company.departments(), company.projects(), names, details,
                 people ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
-                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !allowed.contains("edit_policies") ? null
-                        : company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(), r.enabled())).toList());
+                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
+                        : company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(), r.enabled())).toList(),
+                company.assignableRoles(actor, today), policies ? delegations : null);
     }
 
     /** Shows who would gain or lose access. Saves nothing. */

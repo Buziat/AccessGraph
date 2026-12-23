@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -271,6 +272,8 @@ class ApiTest {
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
         assertEquals("[\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"contributor\",\"hr\",\"lead\",\"manager\",\"software-engineer\"]",
+                send("GET", simulation + "/administration", "sally", null).body().get("assignableRoles").toString());
     }
 
     private static String document(String id, String name, String sensitivity) {
@@ -284,9 +287,57 @@ class ApiTest {
                 + "\",\"departments\":[\"" + department + "\"],\"projects\":[\"hermes\"],\"attributes\":" + attributes + "}";
     }
 
+    private static String delegate(String role, String... assignable) {
+        return "{\"type\":\"delegate_roles\",\"role\":\"" + role + "\",\"assignable\":["
+                + String.join(",", Stream.of(assignable).map(id -> "\"" + id + "\"").toList()) + "]}";
+    }
+
+    private void letMayaGiveOut(String... roles) throws Exception { expectChange(204, "bob", delegate("hr", roles)); }
+
+    /** Step 18. The list limits what she gives to anyone, so an accomplice does not help. */
+    @Test
+    void rolesAreGivenOutOnlyFromTheList() throws Exception {
+        for (var person : List.of("maya", "omar")) {
+            for (var id : List.of("manager", "lead", "hr")) expectChange(403, "maya", role("assign_role", person, id, "company", null));
+            expectChange(204, "maya", role("assign_role", person, "contributor", "project", "kiwi"));
+            expectChange(204, "maya", role("remove_role", person, "contributor", "project", "kiwi"));
+        }
+        // Taking a role away follows the same list.
+        expectChange(403, "maya", role("remove_role", "omar", "manager", "department", "backend"));
+        var refused = preview("maya", role("assign_role", "maya", "manager", "department", "engineering")).body();
+        assertEquals("maya may not give out or take away the role Manager", refused.get("message").stringValue());
+        assertTrue(refused.get("explanation").toString().contains("\"name\":\"Some roles can give out other roles\",\"kind\":\"GRANT\",\"outcome\":\"FAILED\""));
+        assertEquals("[\"contributor\",\"software-engineer\"]", send("GET", simulation + "/administration", "maya", null).body().get("assignableRoles").toString());
+        assertTrue(send("GET", simulation + "/administration", "maya", null).body().get("delegations").isNull());
+
+        // She cannot extend her own list, and nobody can put the administrator role on one.
+        expectChange(403, "maya", delegate("hr", "manager"));
+        expectChange(400, "bob", delegate("hr", "administrator"));
+        expectChange(400, "bob", delegate("hr", "missing"));
+        expectChange(400, "bob", delegate("missing", "lead"));
+
+        // Bob sees exactly what the list changes. It takes effect at once, in both directions.
+        var effects = preview("bob", delegate("hr", "contributor", "manager")).body().get("effects");
+        assertEquals(1, effects.size());
+        assertEquals("[\"assign_role:Manager\"]", effects.get(0).get("gained").toString());
+        assertEquals("[\"assign_role:Software Engineer\"]", effects.get(0).get("lost").toString());
+        letMayaGiveOut("contributor", "manager");
+        var change = role("assign_role", "omar", "manager", "department", "sales");
+        var token = preview("maya", change).body().get("token").stringValue();
+        letMayaGiveOut();
+        assertEquals(403, confirm("maya", change, token).status());
+        assertEquals("[\"edit_people\"]", send("GET", simulation + "/permissions", "maya", null).body().toString());
+
+        // The list belongs to the company-wide role. Holding it for one department does not count.
+        letMayaGiveOut("contributor");
+        expectChange(204, "bob", role("assign_role", "hana", "hr", "department", "hardware"));
+        expectChange(403, "hana", role("assign_role", "hana", "contributor", "project", "kiwi"));
+    }
+
     /** Step 17. Maya may assign roles and may not inspect access. */
     @Test
     void partialPreviewRevealsNothingHidden() throws Exception {
+        letMayaGiveOut("manager", "contributor");
         // Omar would see three hidden documents. Bob is told, and Maya is told only that her preview is partial.
         var change = role("assign_role", "omar", "manager", "department", "sales");
         var complete = preview("bob", change).body();
@@ -326,7 +377,7 @@ class ApiTest {
 
         expectChange(403, "maya", move("backend", "operations"));
         expectChange(403, "maya", document(null, "Notes", "public"));
-        expectChange(409, "maya", role("assign_role", "maya", "administrator", "company", null));
+        expectChange(403, "maya", role("assign_role", "maya", "administrator", "company", null));
         expectChange(409, "maya", "{\"type\":\"remove_person\",\"person\":\"bob\"}");
         expectChange(409, "bob", "{\"type\":\"remove_person\",\"person\":\"bob\"}");
 
@@ -377,6 +428,7 @@ class ApiTest {
     /** The question from Step 16. A role that changes nothing today takes effect once training is recorded. */
     @Test
     void trainingUnlocksARoleGivenEarlier() throws Exception {
+        letMayaGiveOut("lead");
         assertEquals("[]", preview("maya", role("assign_role", "henry", "lead", "project", "hermes")).body().get("effects").toString());
         assertEquals("[]", preview("bob", role("assign_role", "henry", "lead", "project", "hermes")).body().get("effects").toString());
         expectChange(204, "maya", role("assign_role", "henry", "lead", "project", "hermes"));
@@ -428,7 +480,8 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        assertEquals(6, promoted.get(0).get("gained").size());
+        // Five other rights and each of the six roles.
+        assertEquals(11, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");

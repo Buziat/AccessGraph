@@ -53,7 +53,7 @@ class CompanyStoreTest {
     void delete() {
         store.delete(first);
         store.delete(second);
-        for (var table : List.of("departments", "users", "role_assignments", "resources", "resource_projects",
+        for (var table : List.of("departments", "users", "role_assignments", "role_delegations", "resources", "resource_projects",
                 "policies", "policy_attribute_dependencies")) {
             assertEquals(0, db.sql("SELECT count(*) FROM " + table + " WHERE simulation_id IN (:ids)")
                     .param("ids", List.of(first, second)).query(Integer.class).single());
@@ -276,6 +276,8 @@ class CompanyStoreTest {
         databaseRejects("INSERT INTO role_assignments (simulation_id, user_id, role_id) VALUES (:s, 'sally', 'software-engineer')");
 
         databaseRejects("UPDATE projects SET department_id = 'missing' WHERE simulation_id = :s");
+        databaseRejects("INSERT INTO role_delegations VALUES (:s, 'hr', 'administrator')");
+        databaseRejects("INSERT INTO role_delegations VALUES (:s, 'hr', 'missing')");
 
         // A department that exists only in the second simulation.
         db.sql("INSERT INTO departments (simulation_id, department_id, name) VALUES (:s, 'legal', 'Legal')")

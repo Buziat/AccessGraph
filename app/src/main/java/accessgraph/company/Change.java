@@ -17,6 +17,9 @@ public sealed interface Change {
     /** The existing document that this change edits or removes, if there is one. */
     default Optional<String> document() { return Optional.empty(); }
 
+    /** The role that this change gives out or takes away, if there is one. */
+    default Optional<String> assignedRole() { return Optional.empty(); }
+
     /** Returns the company as it would be afterwards. Nothing is saved. Throws if the change is invalid. */
     Company applyTo(Company company);
 
@@ -27,13 +30,21 @@ public sealed interface Change {
     }
 
     record AssignRole(String employee, RoleAssignment role) implements Change {
-        public String action() { return "assign_roles"; }
+        public String action() { return Company.ASSIGN_ROLES; }
+        public Optional<String> assignedRole() { return Optional.of(role.role()); }
         public Company applyTo(Company company) { return company.assignRole(employee, role); }
     }
 
     record RemoveRole(String employee, RoleAssignment role) implements Change {
-        public String action() { return "assign_roles"; }
+        public String action() { return Company.ASSIGN_ROLES; }
+        public Optional<String> assignedRole() { return Optional.of(role.role()); }
         public Company applyTo(Company company) { return company.removeRole(employee, role); }
+    }
+
+    /** Decides who may give out what, so it needs the same right as editing policies. */
+    record DelegateRoles(String role, List<String> assignable) implements Change {
+        public String action() { return "edit_policies"; }
+        public Company applyTo(Company company) { return company.delegateRoles(role, Set.copyOf(assignable)); }
     }
 
     record SavePolicy(Rule rule) implements Change {

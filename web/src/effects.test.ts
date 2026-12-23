@@ -16,7 +16,7 @@ test('effects read as sentences', () => {
     byPerson([
       effect('sally', 'Sally', 'API Design', [], ['discover', 'read', 'approve']),
       effect('sally', 'Sally', 'Kiwi Prototype', ['read'], []),
-      effect('hana', 'Hana', null, ['assign_roles', 'edit_policies'], []),
+      effect('hana', 'Hana', null, ['edit_people', 'edit_policies', 'assign_role:Lead', 'assign_role:Manager'], ['assign_role:Contributor']),
     ]),
   ).toEqual([
     {
@@ -26,7 +26,14 @@ test('effects read as sentences', () => {
         { text: 'Can now read Kiwi Prototype', tone: 'good' },
       ],
     },
-    { person: 'Hana', lines: [{ text: 'Can now assign roles and edit policies', tone: 'good' }] },
+    {
+      person: 'Hana',
+      lines: [
+        { text: 'Can now manage people and edit policies', tone: 'good' },
+        { text: 'Can now give out the roles Lead and Manager', tone: 'good' },
+        { text: 'Can no longer give out the role Contributor', tone: 'bad' },
+      ],
+    },
   ]);
 });
 

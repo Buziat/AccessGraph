@@ -9,6 +9,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 
 /**
  * Who would gain or lose access. The token identifies this change with exactly these effects. Confirming
@@ -18,7 +19,7 @@ import java.util.TreeSet;
  * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
 public record Preview(List<Effect> effects, boolean partial, String token) {
-    /** The document is null when the effect concerns administering the company. */
+    /** The document is null when the effect concerns administering the company. Each role someone may give out is listed by name. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
 
@@ -68,7 +69,10 @@ public record Preview(List<Effect> effects, boolean partial, String token) {
 
     private static List<String> administration(Company company, String employee, LocalDate date) {
         if (!company.employees().containsKey(employee)) return List.of();
-        return Company.ADMINISTRATIVE_ACTIONS.stream().sorted().filter(a -> company.mayAdminister(employee, a, date)).toList();
+        // "May assign roles" would hide the difference between giving out one harmless role and giving out all of them.
+        return Stream.concat(
+                Company.ADMINISTRATIVE_ACTIONS.stream().sorted().filter(a -> !a.equals(Company.ASSIGN_ROLES) && company.mayAdminister(employee, a, date)),
+                company.assignableRoles(employee, date).stream().map(role -> "assign_role:" + company.roles().get(role).name())).toList();
     }
 
     /** A fingerprint, not a secret. Permission is checked separately when the change is confirmed. */
