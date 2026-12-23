@@ -140,7 +140,7 @@ export type Company = {
   documents: Record<string, DocumentDetails> | null;
   documentTypes: string[];
   sensitivities: string[];
-  policies: { id: string; enabled: boolean; text: PolicyText }[] | null;
+  policies: { id: string; enabled: boolean; about: 'SEE' | 'USE' | 'COMPANY'; text: PolicyText }[] | null;
   /** The documents a policy can name. */
   documentNames: Record<string, string> | null;
   /** The roles this person may give out. */

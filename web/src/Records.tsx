@@ -156,6 +156,20 @@ export function Documents({ company, propose }: Props) {
   );
 }
 
+/** What each one means with the policies that every company starts with. */
+const SENSITIVITIES: Record<string, { text: string; policies: string[] }> = {
+  public: { text: 'anyone can open it', policies: ['public-read'] },
+  internal: { text: 'its department and project can open it', policies: ['department-read', 'project-read'] },
+  restricted: { text: 'only its project can open it', policies: ['restricted', 'project-read'] },
+};
+
+/** Says what a sensitivity means, unless a policy behind that is known to be off or gone. */
+export function describe(sensitivity: string, policies: Company['policies']): string {
+  const meaning = SENSITIVITIES[sensitivity];
+  const holds = meaning && (policies === null || meaning.policies.every((id) => policies.some((p) => p.id === id && p.enabled)));
+  return holds ? `${sensitivity} – ${meaning.text}` : sensitivity;
+}
+
 function DocumentForm({ id, document, company, propose }: Props & { id: string; document?: DocumentDetails }) {
   const [name, setName] = useState(document?.name ?? '');
   const [documentType, setDocumentType] = useState(document?.type ?? 'plan');
@@ -201,7 +215,9 @@ function DocumentForm({ id, document, company, propose }: Props & { id: string; 
         Sensitivity
         <select value={sensitivity} onChange={(e) => setSensitivity(e.target.value)}>
           {company.sensitivities.map((s) => (
-            <option key={s}>{s}</option>
+            <option key={s} value={s}>
+              {describe(s, company.policies)}
+            </option>
           ))}
         </select>
       </label>

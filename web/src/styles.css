@@ -310,6 +310,22 @@ dialog.small { width: min(26rem, calc(100vw - 2rem)); }
 .translation { margin-bottom: 0.75rem; }
 .rows details { flex: 1; min-width: 0; margin: 0; color: inherit; font-size: inherit; }
 .rows .off summary { color: var(--quiet); }
+.group, .rows details { font-weight: 400; }
+.group { background: light-dark(rgb(15 40 80 / 5%), rgb(130 165 215 / 7%)); border-radius: 12px; }
+.group + .group { margin-top: 0.75rem; }
+.group summary { display: flex; align-items: center; gap: 0.6rem; cursor: pointer; list-style: none; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary::before { content: ''; flex: none; width: 0.4rem; height: 0.4rem; border: solid var(--quiet); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform 0.15s; }
+.group details[open] > summary::before, .group[open] > summary::before { transform: rotate(45deg); }
+.group > summary { padding: 0.8rem 0.9rem; font-weight: 600; }
+.group > summary .tag { margin-left: auto; }
+.group > .rows { padding: 0 0.9rem 0.5rem; }
+.group .logic { margin-top: 0.6rem; }
+/* The sliding knob is the only sign of its state, so it moves as well as changes color. */
+.switch { position: relative; flex: none; width: 2.5rem; height: 1.4rem; padding: 0; background: light-dark(#a9b3bf, #46515d); border-radius: 1rem; }
+.switch::after { content: ''; position: absolute; top: 50%; left: 0.2rem; width: 1rem; height: 1rem; background: #fff; border-radius: 50%; transform: translateY(-50%); transition: left 0.15s; }
+.switch[aria-checked='true'], .switch[aria-checked='true']:hover:not(:disabled) { background: var(--solid); }
+.switch[aria-checked='true']::after { left: 1.2rem; }
 .admin .writer fieldset { grid-template-columns: repeat(3, 1fr); }
 dialog::backdrop { background: rgb(0 0 0 / 60%); backdrop-filter: blur(3px); }
 .blocked { margin-top: 0.75rem; padding: 0.6rem 0.75rem; background: color-mix(in srgb, var(--unknown) 12%, transparent); border-radius: 12px; }

@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,6 +29,8 @@ import tools.jackson.databind.JsonNode;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.AuthorizationEngine.Result;
+import accessgraph.AuthorizationEngine.Truth;
+import accessgraph.Facts;
 import accessgraph.company.AccessMap;
 import accessgraph.company.AccessReport;
 import accessgraph.company.AttributeDefinition;
@@ -255,7 +258,16 @@ public class CompanyController {
     /** An entry about a role or a right is in effect until that role or right is taken away. Only the latest one counts. */
     public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
                             String person, String role, ScopeType scopeType, String scope, boolean inEffect) {}
-    public record PolicyView(String id, boolean enabled, PolicyText text) {}
+    /** What a policy is about. One that covers using documents counts as that, whatever else it covers. */
+    public enum About { SEE, USE, COMPANY }
+    public record PolicyView(String id, boolean enabled, About about, PolicyText text) {
+        static PolicyView of(Rule rule, PolicyText text) {
+            // Knowing only the action, a policy that could still apply to it has an open result.
+            Predicate<String> covers = action -> rule.applies().evaluate(new Facts(Map.of("request.action", action))) != Truth.FALSE;
+            return new PolicyView(rule.id(), rule.enabled(), Company.DOCUMENT_USES.stream().anyMatch(covers) ? About.USE
+                    : covers.test(Company.DISCOVER) ? About.SEE : About.COMPANY, text);
+        }
+    }
     /**
      * The roles, and the ones they may give out, need the right to assign roles. The facts they may record need the
      * right to define facts. The attributes are only the ones that the viewer may record. The rest needs the right to
@@ -415,7 +427,7 @@ public class CompanyController {
         return new Administration(company.name(), company.departments(), company.projects(), company.roles(), details,
                 people || policies || facts ? attributes : null, allowed.contains("edit_documents") ? documents : null,
                 Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !policies ? null
-                        : company.rules().stream().map(r -> new PolicyView(r.id(), r.enabled(), PolicyText.of(r, company, documents.keySet()))).toList(),
+                        : company.rules().stream().map(r -> PolicyView.of(r, PolicyText.of(r, company, documents.keySet()))).toList(),
                 policies ? names : null,
                 company.assignableRoles(actor, today), recordable, requests, exceptions);
     }

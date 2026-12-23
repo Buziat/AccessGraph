@@ -5,51 +5,62 @@ import { Choices } from './Records';
 
 type Props = { company: Company; propose: Propose };
 
+type Policy = NonNullable<Company['policies']>[number];
+
+const GROUPS: { title: string; has: (p: Policy) => boolean }[] = [
+  { title: 'Required rules', has: (p) => p.text.kind === 'REQUIREMENT' },
+  { title: 'Ways to see documents', has: (p) => p.text.kind === 'GRANT' && p.about === 'SEE' },
+  { title: 'Ways to read and approve documents', has: (p) => p.text.kind === 'GRANT' && p.about === 'USE' },
+  { title: 'Ways to run the company', has: (p) => p.text.kind === 'GRANT' && p.about === 'COMPANY' },
+];
+
 export function Policies({ company, propose }: Props) {
-  const group = (kind: PolicyText['kind'], title: string, note: string) => (
-    <>
-      <h3>
-        {title} <span className="detail">{note}</span>
-      </h3>
-      <ul className="rows">
-        {(company.policies ?? [])
-          .filter((p) => p.text.kind === kind)
-          .map((p) => {
-            const turn = `Turn ${p.enabled ? 'off' : 'on'}`;
-            return (
-              <li key={p.id} className={p.enabled ? undefined : 'off'}>
-                <details>
-                  <summary>
-                    {p.text.name}
-                    {!p.enabled && ' (off)'}
-                  </summary>
-                  <Logic policy={p.text} />
-                </details>
-                <button
-                  aria-label={`${turn} ${p.text.name}`}
-                  onClick={() => propose(`${turn} “${p.text.name}”`, { type: 'enable_policy', policy: p.id, enabled: !p.enabled })}
-                >
-                  {turn}
-                </button>
-              </li>
-            );
-          })}
-      </ul>
-    </>
-  );
   return (
     <>
       <section aria-labelledby="write-policy">
         <h2 id="write-policy">Write a policy</h2>
-        <p className="detail">“Can” gives access. “Only” takes it away from everyone else.</p>
         <Writer company={company} propose={propose} />
       </section>
       <section aria-labelledby="policies">
         <h2 id="policies">Current policies</h2>
-        {group('REQUIREMENT', 'Required rules', 'Everyone must meet the ones that apply.')}
-        {group('GRANT', 'Ways to get access', 'One match is enough.')}
+        {GROUPS.map(({ title, has }) => (
+          <Group key={title} title={title} policies={(company.policies ?? []).filter(has)} propose={propose} />
+        ))}
       </section>
     </>
+  );
+}
+
+function Group({ title, policies, propose }: { title: string; policies: Policy[]; propose: Propose }) {
+  if (policies.length === 0) return null;
+  const on = policies.filter((p) => p.enabled).length;
+  return (
+    <details className="group">
+      <summary>
+        <span>{title}</span> <span className="tag">{on === policies.length ? on : `${on} of ${policies.length} on`}</span>
+      </summary>
+      <ul className="rows">
+        {policies.map((p) => (
+          <li key={p.id} className={p.enabled ? undefined : 'off'}>
+            <details>
+              <summary>
+                <span>{p.text.name}</span>
+              </summary>
+              <Logic policy={p.text} />
+            </details>
+            <button
+              className="switch"
+              role="switch"
+              aria-checked={p.enabled}
+              aria-label={p.text.name}
+              onClick={() =>
+                propose(`Turn ${p.enabled ? 'off' : 'on'} “${p.text.name}”`, { type: 'enable_policy', policy: p.id, enabled: !p.enabled })
+              }
+            />
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

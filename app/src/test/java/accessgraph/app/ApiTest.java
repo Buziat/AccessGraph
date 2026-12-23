@@ -434,6 +434,19 @@ class ApiTest {
         assertEquals(List.of(), documents("bob"));
     }
 
+    /** The page groups the policies by this. */
+    @Test
+    void policiesSayWhatTheyAreAbout() throws Exception {
+        expectChange(204, "bob", policy("everyone", BLOCK_EVERYTHING));
+        var about = new java.util.TreeMap<String, List<String>>();
+        for (var p : send("GET", simulation + "/administration", "bob", null).body().get("policies"))
+            about.computeIfAbsent(p.get("about").stringValue(), k -> new ArrayList<>()).add(p.get("id").stringValue());
+        about.values().forEach(java.util.Collections::sort);
+        assertEquals(Map.of("SEE", List.of("department-discover", "manager-discover", "project-discover"),
+                "USE", List.of("budget", "department-read", "everyone", "lead-approve", "manager-access", "project-read", "public-read", "restricted", "training"),
+                "COMPANY", List.of("fact-recorders", "hr-attributes", "hr-people", "in-charge", "managers-bypass", "role-givers", "step-in")), about);
+    }
+
     /** What the page shows for "Information missing". */
     @Test
     void anExplanationSaysWhatIsMissing() throws Exception {
