@@ -29,7 +29,7 @@ export function Employees({ simulation, loaded, onChoose }: Props) {
 
   if (error) return <p className="error">{error}</p>;
   if (!chart) return null;
-  const elsewhere = chart.people.filter((p) => p.departments.length + p.projects.length === 0);
+  const elsewhere = chart.people.filter((p) => p.departments.length + p.projects.length === 0 && !p.roles.some((r) => r.head));
   return (
     <main className="employees">
       <section aria-labelledby="company">
@@ -69,6 +69,13 @@ function size(id: string, chart: Chart): number {
   return inner.reduce((sum, [child]) => sum + size(child, chart), 1 + projects);
 }
 
+/** The heads come first. They are shown even when they are not members, or the place would seem to have nobody in charge. */
+export function here(people: ChartPerson[], type: 'DEPARTMENT' | 'PROJECT', id: string): ChartPerson[] {
+  const leads = (p: ChartPerson) => p.roles.some((r) => r.head && r.type === type && r.scope === id);
+  const heads = people.filter(leads);
+  return [...heads, ...people.filter((p) => !leads(p) && (type === 'DEPARTMENT' ? p.departments : p.projects).includes(id))];
+}
+
 /** Boxes sit inside each other because authority reaches down. A manager of the outer box also covers the inner ones. */
 function DepartmentBox({ id, chart, onChoose }: BoxProps) {
   const inner = byName(chart.departments).filter(([, d]) => d.parent === id);
@@ -77,7 +84,7 @@ function DepartmentBox({ id, chart, onChoose }: BoxProps) {
     <div className="box" style={{ flexGrow: size(id, chart) }} role="group" aria-label={`Department ${chart.departments[id]?.name}`}>
       <h3>{chart.departments[id]?.name}</h3>
       <People
-        people={chart.people.filter((p) => p.departments.includes(id))}
+        people={here(chart.people, 'DEPARTMENT', id)}
         roles={(p) => p.roles.filter((r) => r.type === 'COMPANY' || (r.type === 'DEPARTMENT' && r.scope === id))}
         onChoose={onChoose}
       />
@@ -102,7 +109,7 @@ function ProjectBox({ id, chart, onChoose }: BoxProps) {
         {chart.projects[id]?.name} <span className="tag">Project</span>
       </h3>
       <People
-        people={chart.people.filter((p) => p.projects.includes(id))}
+        people={here(chart.people, 'PROJECT', id)}
         roles={(p) => p.roles.filter((r) => r.type === 'PROJECT' && r.scope === id)}
         onChoose={onChoose}
       />

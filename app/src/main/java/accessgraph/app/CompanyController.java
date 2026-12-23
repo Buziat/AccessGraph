@@ -54,7 +54,8 @@ public class CompanyController {
 
     public record Started(UUID simulation) {}
     public record Person(String id, String name) {}
-    public record ChartRole(String name, ScopeType type, String scope) {}
+    /** The head is the manager of that department or the lead of that project. */
+    public record ChartRole(String name, ScopeType type, String scope, boolean head) {}
     public record ChartPerson(String id, String name, Set<String> departments, Set<String> projects, List<ChartRole> roles) {}
     /** Counts only the policies that are switched on. */
     public record Chart(String name, Map<String, Department> departments, Map<String, Project> projects, List<ChartPerson> people, int documents, int policies) {}
@@ -288,7 +289,7 @@ public class CompanyController {
         var company = store.load(simulation);
         return new Chart(company.name(), company.departments(), company.projects(), new TreeMap<>(company.employees()).entrySet().stream()
                 .map(e -> new ChartPerson(e.getKey(), e.getValue().name(), e.getValue().departments(), e.getValue().projects(), e.getValue().roles().stream()
-                        .map(r -> new ChartRole(company.roles().get(r.role()), r.type(), r.scope().orElse(null))).toList())).toList(),
+                        .map(r -> new ChartRole(company.roles().get(r.role()), r.type(), r.scope().orElse(null), Company.isHead(r))).toList())).toList(),
                 company.resources().size(), (int) company.rules().stream().filter(Rule::enabled).count());
     }
 

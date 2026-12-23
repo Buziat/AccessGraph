@@ -51,7 +51,7 @@ The accepted cost is that requests get slower as a company grows. The alternativ
 ### How it was measured
 
 - **Policies.** [Synthetic ones](../app/src/test/java/accessgraph/company/SyntheticPolicies.java) shaped like those in the sample company. One in ten is required, and half are about another action. A [test](../app/src/test/java/accessgraph/company/SyntheticPoliciesTest.java) confirms that both modes decide the same and that each case checks exactly as many policies as intended.
-- **Request.** Sally reads the API design in the sample company of 6 people and 8 documents. Only the number of policies changes.
+- **Request.** Sally reads the API design in the sample company of 6 people and 8 documents. It has 9 people since Step 30. Only the number of policies changes.
 - **Engine.** [JMH](../app/src/test/java/accessgraph/company/DecisionBenchmark.java) 1.37 with 10 measurements in 2 separate processes, after a warm-up. JMH reports averages here, because one decision is too short to time individually on Windows.
 - **Request.** [400 requests](../app/src/test/java/accessgraph/company/RequestBenchmark.java) per mode after as many to warm up, half as many for 1,000 policies. The modes take turns. The program ran twice, before and after the engine measurements, and the medians differed by at most 12%. The table shows the second run.
 - **Computer.** AMD Ryzen 7 2700X, 16 GB of memory, Windows 10, JDK 21.0.13, PostgreSQL 18.7 on the same computer, December 23, 2026.

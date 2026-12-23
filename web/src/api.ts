@@ -7,7 +7,8 @@ export type ChartPerson = {
   name: string;
   departments: string[];
   projects: string[];
-  roles: { name: string; type: ScopeType; scope: string | null }[];
+  /** The head is the manager of that department or the lead of that project. */
+  roles: { name: string; type: ScopeType; scope: string | null; head: boolean }[];
 };
 export type Chart = {
   name: string;

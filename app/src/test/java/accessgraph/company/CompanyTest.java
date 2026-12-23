@@ -231,8 +231,8 @@ class CompanyTest {
         // A person's own document is theirs to share, then their managers'.
         var owned = company.saveDocument("notes", new Resource("Notes", "plan", "internal", OwnerType.EMPLOYEE, "hana", Set.of()));
         for (var id : List.of("maya", "omar")) assertEquals(false, owned.canSee(id, "notes", SampleCompany.TODAY));
-        assertEquals(List.of(List.of("hana"), List.of("sally")), owned.inCharge(new Reading("maya", "notes")));
-        assertEquals(List.of(List.of("sally")), owned.inCharge(new Reading("hana", "notes")));
+        assertEquals(List.of(List.of("hana"), List.of("priya"), List.of("sally")), owned.inCharge(new Reading("maya", "notes")));
+        assertEquals(List.of(List.of("priya"), List.of("sally")), owned.inCharge(new Reading("hana", "notes")));
     }
 
     @Test

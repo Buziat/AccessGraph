@@ -460,8 +460,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return switch (ask) {
             case Place place -> {
                 var levels = new ArrayList<List<String>>();
-                if (place.type() == ScopeType.PROJECT) levels.add(holders(new RoleAssignment(LEAD, ScopeType.PROJECT, Optional.of(place.id()))));
-                departmentsOver(place).forEach(id -> levels.add(holders(new RoleAssignment(MANAGER, ScopeType.DEPARTMENT, Optional.of(id)))));
+                if (place.type() == ScopeType.PROJECT) levels.add(holders(headOf(place)));
+                departmentsOver(place).forEach(id -> levels.add(holders(headOf(new Place(ScopeType.DEPARTMENT, id)))));
                 levels.removeIf(List::isEmpty);
                 yield levels;
             }
@@ -543,6 +543,21 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     private List<String> departmentsOver(Place place) {
         if (place.type() == ScopeType.DEPARTMENT) return path(departments, place.id());
         return find(projects, place.id()).department().map(id -> path(departments, id)).orElse(List.of());
+    }
+
+    /** The departments without a manager of their own and the projects without a lead. */
+    public Set<Place> withoutHead() {
+        return Stream.concat(departments.keySet().stream().map(id -> new Place(ScopeType.DEPARTMENT, id)), projects.keySet().stream().map(id -> new Place(ScopeType.PROJECT, id)))
+                .filter(place -> holders(headOf(place)).isEmpty()).collect(Collectors.toSet());
+    }
+
+    /** Whether this role puts its holder in charge of one department or project. */
+    public static boolean isHead(RoleAssignment role) {
+        return role.type() != ScopeType.COMPANY && role.equals(headOf(new Place(role.type(), role.scope().orElseThrow())));
+    }
+
+    private static RoleAssignment headOf(Place place) {
+        return new RoleAssignment(place.type() == ScopeType.PROJECT ? LEAD : MANAGER, place.type(), Optional.of(place.id()));
     }
 
     private List<String> holders(RoleAssignment role) {

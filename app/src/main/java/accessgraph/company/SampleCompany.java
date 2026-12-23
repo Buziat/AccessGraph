@@ -39,17 +39,26 @@ public final class SampleCompany {
                 "sally", new Employee("Sally", Set.of("engineering"), Set.of("banana", "hermes"), List.of(
                     new RoleAssignment("software-engineer", ScopeType.COMPANY, Optional.empty()),
                     new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("engineering")),
+                    new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("software")),
                     new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("banana")),
                     new RoleAssignment("contributor", ScopeType.PROJECT, Optional.of("hermes"))), trained),
                 // No starting policy looks at Contributor or at the engineer and sales roles. They are only titles until one does.
                 "omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi"), List.of(
                     new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("backend")),
-                    new RoleAssignment("contributor", ScopeType.PROJECT, Optional.of("kiwi"))), trained),
+                    new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("kiwi"))), trained),
                 "hana", new Employee("Hana", Set.of("hardware"), Set.of(), List.of(
                     new RoleAssignment("hardware-engineer", ScopeType.COMPANY, Optional.empty())), trained),
                 "henry", new Employee("Henry", Set.of("sales"), Set.of("hermes"), List.of(
                     new RoleAssignment("sales-representative", ScopeType.COMPANY, Optional.empty()),
                     new RoleAssignment("contributor", ScopeType.PROJECT, Optional.of("hermes"))), Map.of()),
+                // Every department and project starts with someone in charge.
+                "nora", new Employee("Nora", Set.of("operations"), Set.of(), List.of(
+                    new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("operations"))), trained),
+                "priya", new Employee("Priya", Set.of("hardware"), Set.of(), List.of(
+                    new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("hardware"))), trained),
+                "victor", new Employee("Victor", Set.of("sales"), Set.of("hermes"), List.of(
+                    new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("sales")),
+                    new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("hermes"))), trained),
                 // Maya can change roles and people without being allowed to inspect everyone's access.
                 "maya", new Employee("Maya", Set.of("operations"), Set.of(), List.of(
                     new RoleAssignment("hr", ScopeType.COMPANY, Optional.empty())), trained)),

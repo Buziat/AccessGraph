@@ -57,7 +57,9 @@ class AccessMapTest {
         assertEquals(Set.of("read department:engineering / Engineering owns it.", "read role:manager:department:engineering / Engineering owns it.",
                 "approve role:manager:department:engineering / Engineering owns it."), lines(company, "sally", "manual"));
         assertEquals(Set.of("read role:manager:department:engineering / Backend, which owns it, is part of Engineering.",
-                "approve role:manager:department:engineering / Backend, which owns it, is part of Engineering."), lines(company, "sally", "api"));
+                "approve role:manager:department:engineering / Backend, which owns it, is part of Engineering.",
+                "read role:manager:department:software / Backend, which owns it, is part of Software Engineering.",
+                "approve role:manager:department:software / Backend, which owns it, is part of Software Engineering."), lines(company, "sally", "api"));
         assertEquals(Set.of("read project:banana / Banana owns it.", "approve role:lead:project:banana / Banana owns it."), lines(company, "sally", "banana-plan"));
         assertEquals(Set.of("read refused project:hermes / Hermes owns it."), lines(company, "sally", "hermes-budget"));
         var rules = routes(company, "sally", "hermes-budget").stream().filter(r -> r.action().equals("read")).findFirst().orElseThrow().rules();
@@ -66,7 +68,7 @@ class AccessMapTest {
 
         var map = map(company, "sally");
         // Everything she holds is there, including the roles that open nothing.
-        assertEquals(7, map.connections().size());
+        assertEquals(8, map.connections().size());
         assertEquals(1, map.hidden());
         assertEquals(null, AccessMap.of(company, "sally", "sally", TODAY).hidden());
         assertEquals(map.documents(), AccessMap.of(company, "sally", "sally", TODAY).documents());

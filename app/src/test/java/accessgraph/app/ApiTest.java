@@ -9,10 +9,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +28,8 @@ import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import accessgraph.company.Company;
+import accessgraph.company.Company.RoleAssignment;
+import accessgraph.company.Company.ScopeType;
 import accessgraph.company.CompanyStore;
 import accessgraph.company.History;
 import accessgraph.company.OtherCompanies;
@@ -144,7 +148,7 @@ class ApiTest {
         assertEquals(List.of("forecast[]", "handbook[read]", "hermes-budget[]", "hermes-plan[]"), documents("henry"));
         // Administering the company does not include reading its documents.
         assertEquals(List.of("handbook[read]"), documents("bob"));
-        assertEquals(6, send("GET", simulation + "/people", null, null).body().size());
+        assertEquals(9, send("GET", simulation + "/people", null, null).body().size());
     }
 
     private String companyName() throws Exception { return send("GET", simulation + "/chart", null, null).body().get("name").stringValue(); }
@@ -170,6 +174,54 @@ class ApiTest {
         assertEquals("x".repeat(100), send("GET", simulation + "/administration", "visitor", null).body().get("name").stringValue());
         expect(204, "POST", "/reset", null, null);
         assertEquals("Buziat Industries", companyName());
+    }
+
+    /** Only Engineering, Backend and Banana have a head here. A company can start that way, though no change can make it so. */
+    private void startWithVacancies(UnaryOperator<Company> change) {
+        var company = SampleCompany.create().removePerson("nora").removePerson("priya").removePerson("victor");
+        company = company.removeRole("omar", new RoleAssignment("lead", ScopeType.PROJECT, Optional.of("kiwi")))
+                .removeRole("sally", new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("software")));
+        var id = UUID.randomUUID();
+        store.create(id, change.apply(company));
+        started.add(id);
+        simulation = "/" + id;
+    }
+
+    private void refusedWithoutHead(String viewAs, String change, String message) throws Exception {
+        var refused = preview(viewAs, change);
+        assertEquals(409, refused.status(), () -> refused.body().toString());
+        assertEquals(message + " first", refused.body().get("message").stringValue());
+    }
+
+    /** The last manager or lead stays until someone else has the role. */
+    @Test
+    void everyPlaceKeepsAHead() throws Exception {
+        assertEquals(Set.of(), SampleCompany.create().withoutHead());
+        var steppingDown = role("remove_role", "omar", "manager", "department", "backend");
+        var leaving = "{\"type\":\"remove_person\",\"person\":\"omar\"}";
+        // It holds for everyone who could otherwise do this, and also for the visitor.
+        for (var person : List.of("bob", "visitor")) refusedWithoutHead(person, steppingDown, "Backend would have nobody in charge. Make someone else its head");
+        for (var person : List.of("maya", "bob", "visitor")) refusedWithoutHead(person, leaving, "Backend and Kiwi would have nobody in charge. Make someone else their head");
+        // Someone who only asked for the role is not the head yet.
+        letMayaGiveOut("manager");
+        expectChange(204, "maya", role("assign_role", "hana", "manager", "department", "backend"));
+        refusedWithoutHead("bob", steppingDown, "Backend would have nobody in charge. Make someone else its head");
+        expectChange(204, "sally", answer("approve", "hana", "manager", "department", "backend"));
+
+        // With two managers either one can leave, and not both. The second change was shown before the first was made.
+        var other = role("remove_role", "hana", "manager", "department", "backend");
+        var token = preview("bob", other).body().get("token").stringValue();
+        expectChange(204, "bob", steppingDown);
+        assertEquals(409, confirm("bob", other, token).status());
+        refusedWithoutHead("maya", leaving, "Kiwi would have nobody in charge. Make someone else its head");
+        expectChange(204, "bob", role("assign_role", "hana", "lead", "project", "kiwi"));
+        expectChange(204, "maya", leaving);
+
+        // A company that started with vacancies can still be changed, and filled.
+        startWithVacancies(c -> c);
+        expectChange(204, "bob", person("henry", "Hank", "sales", "{}"));
+        expectChange(204, "bob", role("assign_role", "henry", "manager", "department", "sales"));
+        refusedWithoutHead("bob", role("remove_role", "henry", "manager", "department", "sales"), "Sales would have nobody in charge. Make someone else its head");
     }
 
     /** Asking about a hidden document must not reveal that it exists. */
@@ -300,13 +352,13 @@ class ApiTest {
     /** A policy can let Sally assign roles. She must not be able to use that to become administrator. */
     @Test
     void assigningRolesCannotCreateAnAdministrator() throws Exception {
-        expectChange(403, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
+        expectChange(403, "sally", role("assign_role", "omar", "lead", "project", "banana"));
         var delegate = """
                 {"name": "Sally assigns roles", "kind": "grant", "enabled": true,
                  "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "ACTION"}},
                  "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "sally"}}}""";
         expectChange(204, "bob", policy("delegate", delegate.replace("ACTION", "assign_roles")));
-        expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
+        expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "banana"));
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
         assertEquals("[\"approve_access\",\"approve_members\",\"approve_roles\",\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
@@ -433,13 +485,13 @@ class ApiTest {
         expectChange(204, "maya", giving("omar", "lead"));
         expectChange(204, "maya", role("assign_role", "hana", "lead", "project", "kiwi"));
         expectChange(204, "maya", role("assign_role", "henry", "contributor", "project", "kiwi"));
-        // Omar is away, so Sally steps in for one. That puts Hana in charge of Kiwi, and Bob answers the other instead of her.
+        // Omar is away, so Sally steps in for one. That makes Hana another lead of Kiwi, and Bob answers the other instead of them.
         expectChange(204, "sally", answer("approve", "hana", "lead", "project", "kiwi"));
         expectChange(204, "bob", answer("decline", "henry", "contributor", "project", "kiwi"));
         letMayaGiveOut();
         assertEquals(List.of(
                 "Stopped Maya from giving out the role Lead / Bob", "Stopped Maya from giving out the role Contributor / Bob",
-                "Declined the request for Henry as Contributor of Kiwi / Bob for Maya instead of Hana",
+                "Declined the request for Henry as Contributor of Kiwi / Bob for Maya instead of Hana, Omar",
                 "Made Hana Lead of Kiwi / Sally for Maya instead of Omar *",
                 "Asked for Henry as Contributor of Kiwi / Maya", "Asked for Hana as Lead of Kiwi / Maya",
                 "Let Omar give out the role Lead / Maya *",
@@ -490,7 +542,7 @@ class ApiTest {
     @Test
     void theOverviewMatchesEachPersonsOwnView() throws Exception {
         var report = send("GET", simulation + "/access", "bob", null).body();
-        assertEquals(6, report.get("people").size());
+        assertEquals(9, report.get("people").size());
         for (var person : report.get("people")) {
             var found = new ArrayList<String>();
             for (int i = 0; i < report.get("documents").size(); i++) {
@@ -580,7 +632,10 @@ class ApiTest {
         assertEquals("[\"discover\"]", added.get(0).get("gained").toString());
         assertEquals("Maya", added.get(1).get("name").stringValue());
         assertEquals("[\"discover\",\"read\"]", added.get(1).get("gained").toString());
-        assertEquals(2, added.size());
+        // Nora manages the department that owns it.
+        assertEquals("Nora", added.get(2).get("name").stringValue());
+        assertEquals("[\"discover\",\"read\",\"approve\"]", added.get(2).get("gained").toString());
+        assertEquals(3, added.size());
         expectChange(204, "bob", document(null, "Layoff Plan", "internal"));
         var id = documents("maya").stream().filter(d -> d.endsWith("[read]") && !d.startsWith("handbook")).findFirst().orElseThrow().replace("[read]", "");
         assertEquals("new", added.get(1).get("document").stringValue());
@@ -661,6 +716,7 @@ class ApiTest {
     /** Step 19. The way around the list of roles that Step 18 left open. */
     @Test
     void joiningNeedsTheNearestPersonInCharge() throws Exception {
+        startWithVacancies(c -> c);
         var change = joins("maya", "[\"operations\",\"backend\"]", "[\"banana\",\"kiwi\",\"hermes\"]");
         var shown = preview("maya", change).body();
         assertEquals("[]", shown.get("effects").toString());
@@ -704,6 +760,7 @@ class ApiTest {
     /** Step 20. Someone higher up can answer, but adding people directly still goes to the person whose answer it is. */
     @Test
     void steppingInIsPossibleAndTakesASecondStep() throws Exception {
+        startWithVacancies(c -> c);
         expectChange(204, "bob", policy("sally-people", """
                 {"name": "Sally edits people", "kind": "grant", "enabled": true,
                  "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_people"}},
@@ -722,11 +779,12 @@ class ApiTest {
 
     @Test
     void requestsFollowTheCompany() throws Exception {
+        // Nobody manages Backend.
+        startWithVacancies(c -> c.removeRole("omar", new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("backend"))));
         expectChange(204, "maya", joins("maya", "[\"backend\"]", "[]"));
         // Leaving Operations took effect at once. Only joining waits.
         assertEquals("[]", send("GET", simulation + "/profile", "maya", null).body().get("departments").toString());
-        // Without Omar, the nearest manager is Sally, two levels up. Without her training, only Bob is left.
-        expectChange(204, "bob", role("remove_role", "omar", "manager", "department", "backend"));
+        // The nearest manager is Sally, two levels up. Without her training, only Bob is left.
         assertEquals(List.of("Maya joining Backend [\"Sally\"]*"), requests("sally"));
         expectChange(204, "maya", "{\"type\":\"save_person\",\"person\":\"sally\",\"name\":\"Sally\",\"departments\":[\"engineering\"],"
                 + "\"projects\":[\"banana\",\"hermes\"],\"attributes\":{\"training_completed\":null}}");
@@ -833,7 +891,7 @@ class ApiTest {
         assertTrue(documents("omar").contains("banana-plan[read]"));
         // Asking can be taken back, even after losing sight of the document.
         expectChange(204, "sally", reading("request_access", null, "prototype"));
-        expectChange(204, "bob", role("remove_role", "sally", "manager", "department", "engineering"));
+        expectChange(204, "bob", move("backend", "operations"));
         assertTrue(!documents("sally").contains("prototype[]"));
         expectChange(204, "sally", reading("decline", "sally", "prototype"));
         assertEquals("Took back the request for Sally reading Kiwi Prototype / Sally", history("").getFirst());
@@ -1050,7 +1108,7 @@ class ApiTest {
         var everyone = sentence(false, "\"type\":\"EVERYONE\"", "\"read\"", "\"type\":\"SENSITIVITY\",\"value\":\"restricted\"");
         var shown = preview("bob", everyone).body();
         assertEquals("[]", shown.get("effects").toString());
-        assertEquals("[{\"policy\":\"Restricted documents need project membership\",\"people\":[\"Bob\",\"Hana\",\"Henry\",\"Maya\",\"Sally\"]},"
+        assertEquals("[{\"policy\":\"Restricted documents need project membership\",\"people\":[\"Bob\",\"Hana\",\"Henry\",\"Maya\",\"Nora\",\"Priya\",\"Sally\",\"Victor\"]},"
                 + "{\"policy\":\"Training completed\",\"people\":[\"Bob\",\"Henry\"]}]", shown.get("blocked").toString());
         expectChange(204, "bob", everyone);
         assertEquals("DENY", decision("bob", "hana", "read", "prototype"));
@@ -1073,8 +1131,8 @@ class ApiTest {
         assertEquals("software", chart.get("departments").get("backend").get("parent").stringValue());
         assertEquals("backend", chart.get("projects").get("kiwi").get("department").stringValue());
         assertEquals("{\"id\":\"omar\",\"name\":\"Omar\",\"departments\":[\"backend\"],\"projects\":[\"kiwi\"],"
-                + "\"roles\":[{\"name\":\"Manager\",\"type\":\"DEPARTMENT\",\"scope\":\"backend\"},"
-                + "{\"name\":\"Contributor\",\"type\":\"PROJECT\",\"scope\":\"kiwi\"}]}", chart.get("people").get(4).toString());
+                + "\"roles\":[{\"name\":\"Manager\",\"type\":\"DEPARTMENT\",\"scope\":\"backend\",\"head\":true},"
+                + "{\"name\":\"Lead\",\"type\":\"PROJECT\",\"scope\":\"kiwi\",\"head\":true}]}", chart.get("people").get(5).toString());
         assertEquals("8 17", chart.get("documents") + " " + chart.get("policies"));
         for (var hidden : List.of("Forecast", "Budget", "raining")) assertTrue(!chart.toString().contains(hidden), hidden);
     }
@@ -1214,6 +1272,11 @@ class ApiTest {
         var effects = new ArrayList<String>();
         for (var e : shown.get("effects")) effects.add(e.get("name").stringValue() + " " + e.get("documentName") + " +" + e.get("gained") + " -" + e.get("lost"));
         assertEquals(List.of(
+                // Nora manages Operations, so everything below it becomes hers.
+                "Nora null +[\"approve_members:Backend\",\"approve_members:Banana\",\"approve_members:Kiwi\"] -[]",
+                "Nora \"API Design\" +[\"discover\",\"read\",\"approve\"] -[]",
+                "Nora \"Banana Plan\" +[\"discover\"] -[]",
+                "Nora \"Kiwi Prototype\" +[\"discover\"] -[]",
                 "Omar \"Engineering Manual\" +[] -[\"discover\",\"read\"]",
                 // She could step in there, and leads Banana herself.
                 "Sally null +[] -[\"approve_members:Backend\",\"approve_members:Kiwi\"]",

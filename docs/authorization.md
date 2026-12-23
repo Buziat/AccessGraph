@@ -286,6 +286,23 @@ The accepted cost is work and crowding. This is the largest screen, it has to ag
 - **The change itself is the same.** It gets the same preview, needs the same confirmation and appears in the history under “Visitor”.
 - **The company still has to make sense.** It keeps at least one administrator, departments cannot form a circle, and the limits of the demo apply.
 
+## 18. Every place keeps a head
+
+**Step 30 decision.** A department’s head is its manager and a project’s head is its lead. The last one cannot leave until someone else has the role.
+
+| Choice | Cost |
+| --- | --- |
+| The last head stays until there is another (chosen) | Removing them takes two changes, and someone who may give out the role has to make the first. |
+| The place stays vacant and the next person up covers | Nobody may notice the vacancy, and one person collects more and more places. |
+| The next person up becomes the head by themselves | Someone gains access that nobody decided to give them. |
+
+- **It holds for every change.** Taking the role away and removing the person are both refused, for the visitor and administrators too. The check runs again under the lock, so two heads cannot leave at the same moment.
+- **Asking is not enough.** Someone whose role still waits for approval is not the head yet.
+- **A vacancy that already exists stays allowed.** Companies saved before this step can have one. The next person up covers it, and once it is filled it stays filled.
+- **The head does not have to be a member.** The first page lists them first either way.
+
+The accepted cost shows when someone has to go at once. Maya may remove people, and not Omar while he is the only manager of Backend. An administrator has to name another head first, perhaps themselves. That person then has the head’s access until a permanent one is chosen, and the history shows both changes.
+
 ## Acceptance examples
 
 These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.

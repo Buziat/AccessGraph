@@ -182,6 +182,11 @@ public class CompanyService {
         limit("policies", MAX_POLICIES, company.rules().size(), after.rules().size());
         limit("facts", MAX_FACTS, company.attributes().size(), after.attributes().size());
         if (!after.hasAdministrator()) throw new IllegalStateException("The company needs at least one administrator");
+        // A place that never had a head may stay that way. One that has a head keeps one.
+        var before = company.withoutHead();
+        var vacant = after.withoutHead().stream().filter(place -> !before.contains(place)).map(after::nameOf).sorted().toList();
+        if (!vacant.isEmpty()) throw new IllegalStateException(String.join(" and ", vacant) + " would have nobody in charge. Make someone else "
+                + (vacant.size() == 1 ? "its head" : "their head") + " first");
         return Preview.of(change, company, after, actor, today);
     }
 
