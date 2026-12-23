@@ -56,15 +56,12 @@ main {
   padding: 1.25rem 1.5rem;
 }
 main[aria-busy='true'] { opacity: 0.6; }
-main > section {
+main > section, .panel > section {
   min-width: 0;
   padding: 1rem;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
-}
-@media (max-width: 60rem) {
-  main { grid-template-columns: minmax(0, 1fr); }
 }
 main.message { display: block; max-width: 36rem; }
 main.message > * + * { margin-top: 0.75rem; }
@@ -101,11 +98,16 @@ details { margin-top: 0.9rem; color: var(--quiet); font-size: 0.875rem; }
 summary { cursor: pointer; }
 details ul { padding: 0.25rem 0 0 1rem; }
 
-nav { display: flex; gap: 0.5rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 nav button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
-main.admin { display: block; columns: 21rem; column-gap: 1.25rem; }
-main.admin > section { break-inside: avoid; margin-bottom: 1.25rem; }
+main.admin { grid-template-columns: 12rem minmax(0, 1fr); }
+.sections { flex-flow: column; gap: 0.25rem; }
+.sections button { display: flex; justify-content: space-between; align-items: center; text-align: left; background: none; border-color: transparent; }
+.sections button[aria-pressed='true'] { background: var(--card); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
+.count { padding: 0 0.45rem; color: var(--card); background: var(--accent); border-radius: 1rem; font-size: 0.8rem; }
+.panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: start; gap: 1.25rem; }
+.panel > section:only-child { max-width: 40rem; }
 .admin h3 { margin-top: 0.75rem; }
 .admin label { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .admin form { display: grid; gap: 0.5rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
@@ -120,6 +122,23 @@ main.admin > section { break-inside: avoid; margin-bottom: 1.25rem; }
 .rows button { flex: none; padding: 0.15rem 0.6rem; font-size: 0.875rem; }
 .rows .answers { display: flex; flex: none; gap: 0.4rem; }
 button:disabled { opacity: 0.5; cursor: default; }
+
+main.start { display: block; }
+main.start > * + * { margin-top: 1.5rem; }
+.intro { max-width: 46rem; padding-top: 1rem; }
+.intro h2 { margin-bottom: 0.5rem; font-size: clamp(1.5rem, 4vw, 2.1rem); line-height: 1.2; letter-spacing: -0.01em; }
+.intro p + p { margin-top: 0.5rem; }
+.tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 1rem; }
+.tasks button { display: grid; align-content: start; gap: 0.25rem; width: 100%; height: 100%; padding: 1rem; text-align: left; border-radius: 10px; border-top: 3px solid var(--accent); }
+.question { font-size: 1.05rem; font-weight: 600; color: var(--accent); }
+.chart { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; margin-top: 1rem; }
+.box { flex: 1 1 11rem; min-width: 0; padding: 0.75rem; background: light-dark(rgb(31 95 153 / 5%), rgb(125 184 236 / 7%)); border: 1px solid var(--line); border-radius: 8px; }
+.inner .box { flex-basis: 8rem; }
+.box.project { background: var(--card); border-style: dashed; border-color: var(--accent); }
+.inner { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem; margin-top: 0.75rem; }
+.people { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+.people button { padding: 0.2rem 0.6rem; text-align: left; }
+.people .name { font-weight: 600; }
 
 main.review { display: block; }
 main.review > section { margin-bottom: 1.25rem; }
@@ -149,12 +168,19 @@ dialog {
 .translation { margin-bottom: 0.75rem; }
 .rows details { flex: 1; min-width: 0; margin: 0; color: inherit; font-size: inherit; }
 .rows .off summary { color: var(--quiet); }
-.writer { margin-bottom: 1rem; }
 .admin .writer fieldset { grid-template-columns: repeat(3, 1fr); }
 dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.blocked { margin-top: 0.75rem; padding: 0.6rem 0.75rem; border-left: 3px solid var(--unknown); background: var(--page); }
+.blocked ul { margin-top: 0.25rem; }
 .effects { margin-top: 0.75rem; max-height: 50vh; overflow-y: auto; }
 .effects h3 { margin-top: 0.5rem; }
 .effect.good { color: var(--good); }
 .effect.bad { color: var(--bad); }
 .actions { display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.25rem; }
+/* Last, so that nothing above overrides the narrow layout. */
+@media (max-width: 60rem) {
+  main, main.admin { grid-template-columns: minmax(0, 1fr); }
+  .sections { flex-flow: row wrap; }
+  .sections button { gap: 0.4rem; }
+}
 button.primary { color: var(--card); background: var(--accent); border-color: var(--accent); }

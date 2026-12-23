@@ -789,6 +789,40 @@ class ApiTest {
         expectChange(400, "bob", "{\"type\":\"write_policy\"}");
     }
 
+    /** The prediction from Step 22. Hana is trained and fits the policy, and she still cannot read the document. */
+    @Test
+    void aPolicyWithoutEffectSaysWhatStopsIt() throws Exception {
+        var everyone = sentence(false, "\"type\":\"EVERYONE\"", "\"read\"", "\"type\":\"SENSITIVITY\",\"value\":\"restricted\"");
+        var shown = preview("bob", everyone).body();
+        assertEquals("[]", shown.get("effects").toString());
+        assertEquals("[{\"policy\":\"Restricted documents need project membership\",\"people\":[\"Bob\",\"Hana\",\"Henry\",\"Maya\",\"Sally\"]},"
+                + "{\"policy\":\"Training completed\",\"people\":[\"Bob\",\"Henry\"]}]", shown.get("blocked").toString());
+        expectChange(204, "bob", everyone);
+        assertEquals("DENY", decision("bob", "hana", "read", "prototype"));
+
+        // Nobody is blocked when the policy reaches only people who meet every rule, and a limit blocks nobody by itself.
+        assertEquals("[]", preview("bob", everyone.replace("\"EVERYONE\"", "\"PROJECT\",\"id\":\"kiwi\"")).body().get("blocked").toString());
+        assertEquals("[]", preview("bob", sentence(true, "\"type\":\"PROJECT\",\"id\":\"kiwi\"", "\"read\"", "\"type\":\"ALL\"")).body().get("blocked").toString());
+
+        // The reason would tell Maya who lacks training or membership, which she may not inspect.
+        expectChange(204, "bob", policy("policies", """
+                {"name": "HR edits policies", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_policies"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "maya"}}}"""));
+        assertEquals("[]", preview("maya", everyone.replace("\"read\"", "\"approve\"")).body().get("blocked").toString());
+    }
+
+    @Test
+    void theChartShowsTheCompanyAndNamesNoDocument() throws Exception {
+        var chart = send("GET", simulation + "/chart", null, null).body();
+        assertEquals("software", chart.get("departments").get("backend").get("parent").stringValue());
+        assertEquals("backend", chart.get("projects").get("kiwi").get("department").stringValue());
+        assertEquals("{\"id\":\"omar\",\"name\":\"Omar\",\"departments\":[\"backend\"],\"projects\":[\"kiwi\"],"
+                + "\"roles\":[{\"name\":\"Manager\",\"type\":\"DEPARTMENT\",\"scope\":\"backend\"}]}", chart.get("people").get(4).toString());
+        assertEquals("8 16", chart.get("documents") + " " + chart.get("policies"));
+        for (var hidden : List.of("Forecast", "Budget", "raining")) assertTrue(!chart.toString().contains(hidden), hidden);
+    }
+
     /** Someone trusted with policies, and not with inspecting access, learns no name of a hidden document from them. */
     @Test
     void policiesDoNotGiveAwayHiddenDocuments() throws Exception {

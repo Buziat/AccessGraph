@@ -1,6 +1,21 @@
 /** Requests to the Java server. The server makes every access decision. This page only displays them. */
 
 export type Person = { id: string; name: string };
+/** The company at a glance. It names no documents. */
+export type ChartPerson = {
+  id: string;
+  name: string;
+  departments: string[];
+  projects: string[];
+  roles: { name: string; type: ScopeType; scope: string | null }[];
+};
+export type Chart = {
+  departments: Record<string, { name: string; parent: string | null }>;
+  projects: Record<string, { name: string; department: string | null }>;
+  people: ChartPerson[];
+  documents: number;
+  policies: number;
+};
 export type Access = { action: string; allowed: boolean; project: string | null };
 export type Doc = { id: string; name: string; type: string; sensitivity: string; access: Access[] };
 export type Profile = {
@@ -141,6 +156,8 @@ export type Preview = {
   effects: Effect[];
   waiting: { request: string; approvers: string[] }[];
   policy: PolicyText | null;
+  /** People who fit a new policy and are still refused, listed under each required rule that refuses them. */
+  blocked: { policy: string; people: string[] }[];
   partial: boolean;
   token: string;
 };
@@ -191,6 +208,8 @@ export async function openSimulation(): Promise<{ id: string; people: Person[] }
 }
 
 export const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);
+
+export const getChart = (id: string) => send<Chart>('GET', `/${id}/chart`);
 
 export const reset = (id: string) => send<void>('POST', `/${id}/reset`);
 export const getProfile = (id: string, viewAs: string) => send<Profile>('GET', `/${id}/profile`, viewAs);

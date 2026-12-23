@@ -1,4 +1,4 @@
-import type { Effect, Preview } from './api';
+import type { Change, Effect, Preview } from './api';
 
 /** Puts the effects of a change into words. The server works out the effects. */
 export type PersonEffects = { person: string; lines: { text: string; tone: 'good' | 'bad' }[] };
@@ -22,7 +22,16 @@ export function summary({ effects, partial }: Preview): string {
   return people === 0 ? `Nobody’s access${scope} changes today.` : `This changes access${scope} for ${people} ${people === 1 ? 'person' : 'people'}.`;
 }
 
-function list(words: string[], last: string): string {
+/** Explains a policy that changes nothing, unless the preview already names the rules that stop it. */
+export function withoutEffect({ effects, policy, blocked, partial }: Preview, change: Change): string | undefined {
+  const starts = change.type === 'write_policy' || (change.type === 'enable_policy' && change.enabled);
+  if (!starts || !policy || partial || effects.length > 0 || blocked.length > 0) return undefined;
+  return policy.kind === 'GRANT'
+    ? 'Everyone who fits it already has this access, or nobody fits it.'
+    : 'Everyone it covers already meets it, or had no access to lose.';
+}
+
+export function list(words: string[], last: string): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)}`;
 }
 

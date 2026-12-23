@@ -4,6 +4,7 @@ import { Admin } from './Admin';
 import { Review } from './Review';
 import type { Check, Doc, Person, Profile, Result } from './api';
 import { describe, interpret } from './explain';
+import { Start, type Go, type Section } from './Start';
 
 const ADMINISTRATION: Record<string, string> = {
   approve_members: 'Approve new members',
@@ -20,7 +21,7 @@ const ADMINISTRATION: Record<string, string> = {
 /** Everything one person sees, loaded together so that the page never mixes two people. */
 type View = { viewAs: string; loaded: number; profile: Profile; permissions: string[]; documents: Doc[] };
 
-type Screen = 'Documents' | 'Administration' | 'Review';
+type Screen = 'Start' | 'Documents' | 'Administration' | 'Review';
 
 const canOpen = (doc: Doc) => doc.access.some((a) => a.action === 'read' && a.allowed);
 
@@ -30,7 +31,8 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
   const [people, setPeople] = useState(initial);
   const [viewAs, setViewAs] = useState(() => firstChoice(initial));
   const [version, setVersion] = useState(0);
-  const [chosen, setScreen] = useState<Screen>('Documents');
+  const [chosen, setScreen] = useState<Screen>('Start');
+  const [section, setSection] = useState<Section>();
   const [view, setView] = useState<View>();
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState<string>();
@@ -76,8 +78,15 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
     }
   }
 
+  const go: Go = (person, to) => {
+    setViewAs(person);
+    setSelected(to?.document);
+    setSection(to?.section);
+    setScreen(to?.section ? 'Administration' : 'Documents');
+  };
+
   const document = view?.documents.find((d) => d.id === selected);
-  const screens: Screen[] = ['Documents'];
+  const screens: Screen[] = ['Start', 'Documents'];
   // Inspecting access is not a change, so on its own it opens only the review.
   if (view?.permissions.some((p) => p !== 'inspect_access')) screens.push('Administration');
   if (view?.permissions.includes('inspect_access')) screens.push('Review');
@@ -86,18 +95,23 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
     <>
       <header>
         <h1>AccessGraph</h1>
-        {screens.length > 1 && (
-          <nav aria-label="Screens">
-            {screens.map((s) => (
-              <button key={s} aria-pressed={s === screen} onClick={() => setScreen(s)}>
-                {s}
-              </button>
-            ))}
-          </nav>
-        )}
+        <nav aria-label="Screens">
+          {screens.map((s) => (
+            <button key={s} aria-pressed={s === screen} onClick={() => setScreen(s)}>
+              {s}
+            </button>
+          ))}
+        </nav>
         <label>
           View as
-          <select value={viewAs} onChange={(e) => setViewAs(e.target.value)}>
+          <select
+            value={viewAs}
+            onChange={(e) => {
+              setViewAs(e.target.value);
+              // The opening screen looks the same for everyone, so go where the choice can be seen.
+              if (screen === 'Start') setScreen('Documents');
+            }}
+          >
             {people.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -112,6 +126,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
           {error}
         </p>
       )}
+      {view && screen === 'Start' && <Start simulation={simulation} loaded={view.loaded} onGo={go} />}
       {view && screen === 'Administration' && (
         <Admin
           key={view.viewAs}
@@ -119,6 +134,8 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
           simulation={simulation}
           viewAs={view.viewAs}
           permissions={view.permissions}
+          section={section}
+          onSection={setSection}
           onChanged={() => setVersion((v) => v + 1)}
         />
       )}

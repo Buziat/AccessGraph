@@ -52,6 +52,10 @@ public class CompanyController {
 
     public record Started(UUID simulation) {}
     public record Person(String id, String name) {}
+    public record ChartRole(String name, ScopeType type, String scope) {}
+    public record ChartPerson(String id, String name, Set<String> departments, Set<String> projects, List<ChartRole> roles) {}
+    /** Counts only the policies that are switched on. */
+    public record Chart(Map<String, Department> departments, Map<String, Project> projects, List<ChartPerson> people, int documents, int policies) {}
     /** The project is the one to act for, or null. A refused action names one so that its explanation is specific. */
     public record Access(String action, boolean allowed, String project) {}
     public record Document(String id, String name, String type, String sensitivity, List<Access> access) {}
@@ -221,6 +225,19 @@ public class CompanyController {
     @PostMapping("/{simulation}/reset")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void reset(@PathVariable UUID simulation) { service.reset(simulation); }
+
+    /**
+     * The whole company at a glance, for the opening screen. That screen is for the visitor, who controls the simulation
+     * and stands outside the company, so it needs no permission. It counts the documents and never names them.
+     */
+    @GetMapping("/{simulation}/chart")
+    Chart chart(@PathVariable UUID simulation) {
+        var company = store.load(simulation);
+        return new Chart(company.departments(), company.projects(), new TreeMap<>(company.employees()).entrySet().stream()
+                .map(e -> new ChartPerson(e.getKey(), e.getValue().name(), e.getValue().departments(), e.getValue().projects(), e.getValue().roles().stream()
+                        .map(r -> new ChartRole(company.roles().get(r.role()), r.type(), r.scope().orElse(null))).toList())).toList(),
+                company.resources().size(), (int) company.rules().stream().filter(Rule::enabled).count());
+    }
 
     /** The choices for View As. Open to everyone, so a visitor can always switch back. */
     @GetMapping("/{simulation}/people")

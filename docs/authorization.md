@@ -206,6 +206,8 @@ A sentence says who can do what with which documents. Every blank is a list of c
 
 **The logic shown is the logic that runs.** It is written from the stored conditions and never from the sentence. If the translation were wrong, the two would disagree on the screen. Every existing policy shows its logic the same way. The preview also lists who gains or loses access.
 
+**The preview says why a policy gives someone nothing.** "Everyone can read restricted documents" sounds as if it opens them, and it changes nothing, because required rules always win. The preview names each required rule that still refuses someone the policy fits, and whom it refuses. The reasons could reveal who lacks training, so someone who may not inspect access does not get them.
+
 The accepted cost is that some policies do not fit a sentence, such as one that needs a role and a training record together. Two policies often solve this, one with "can" and one with "only". For the rest, the API still accepts any logic, and shows it before confirming.
 
 - **"Only … can see" also limits reading and approving.** Whoever can use a document can see it, so limiting sight alone would hide nothing.

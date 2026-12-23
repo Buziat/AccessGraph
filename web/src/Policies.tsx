@@ -37,12 +37,18 @@ export function Policies({ company, propose }: Props) {
     </>
   );
   return (
-    <section aria-labelledby="policies">
-      <h2 id="policies">Policies</h2>
-      <Writer company={company} propose={propose} />
-      {group('REQUIREMENT', 'Required rules', 'Everyone must meet the ones that apply.')}
-      {group('GRANT', 'Ways to get access', 'One match is enough.')}
-    </section>
+    <>
+      <section aria-labelledby="write-policy">
+        <h2 id="write-policy">Write a policy</h2>
+        <p className="detail">“Can” gives access. “Only” takes it away from everyone else.</p>
+        <Writer company={company} propose={propose} />
+      </section>
+      <section aria-labelledby="policies">
+        <h2 id="policies">Current policies</h2>
+        {group('REQUIREMENT', 'Required rules', 'Everyone must meet the ones that apply.')}
+        {group('GRANT', 'Ways to get access', 'One match is enough.')}
+      </section>
+    </>
   );
 }
 
@@ -99,7 +105,7 @@ function Writer({ company, propose }: Props) {
     Object.fromEntries(Object.entries(company.attributes ?? {}).filter(([, a]) => a.type === 'BOOLEAN').map(([id, a]) => [id, a.label])),
   );
   const [pattern, setPattern] = useState(0);
-  const [role, setRole] = useState(roles[0]?.[0] ?? '');
+  const [role, setRole] = useState((roles.find(([id]) => id === 'lead') ?? roles[0])?.[0] ?? '');
   const [where, setWhere] = useState<ScopeType>('PROJECT');
   const [members, setMembers] = useState('DOCUMENT_PROJECT');
   const [record, setRecord] = useState(records[0]?.[0] ?? '');

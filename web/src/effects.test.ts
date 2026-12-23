@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { Effect } from './api';
-import { approval, byPerson, sentences, summary } from './effects';
+import type { Change, Effect, Preview } from './api';
+import { approval, byPerson, sentences, summary, withoutEffect } from './effects';
 
 const effect = (employee: string, name: string, documentName: string | null, gained: string[], lost: string[]): Effect => ({
   employee,
@@ -39,10 +39,10 @@ test('effects read as sentences', () => {
 });
 
 test('a partial preview never claims that nothing changes', () => {
-  expect(summary({ effects: [], waiting: [], policy: null, partial: false, token: '' })).toBe('Nobody’s access changes today.');
-  expect(summary({ effects: [], waiting: [], policy: null, partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], partial: false, token: '' })).toBe('Nobody’s access changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
   const effects = [effect('a', 'Alex', 'Plan', ['read'], []), effect('a', 'Alex', 'Budget', ['read'], [])];
-  expect(summary({ effects, waiting: [], policy: null, partial: false, token: '' })).toBe('This changes access for 1 person.');
+  expect(summary({ effects, waiting: [], policy: null, blocked: [], partial: false, token: '' })).toBe('This changes access for 1 person.');
 });
 
 test('people with the same name stay separate, and a mixed effect shows both sides', () => {
@@ -63,4 +63,17 @@ test('rights read as sentences without a start', () => {
     'give out the role Lead',
     'approve new members of Backend and Kiwi',
   ]);
+});
+
+test('a policy that changes nothing says why', () => {
+  const policy = { name: 'P', kind: 'GRANT' as const, applies: '', condition: '' };
+  const preview: Preview = { effects: [], waiting: [], policy, blocked: [], partial: false, token: '' };
+  const turn = (enabled: boolean): Change => ({ type: 'enable_policy', policy: 'p', enabled });
+  expect(withoutEffect(preview, turn(true))).toContain('already has this access');
+  expect(withoutEffect({ ...preview, policy: { ...policy, kind: 'REQUIREMENT' } }, turn(true))).toContain('already meets it');
+  expect(withoutEffect(preview, turn(false))).toBeUndefined();
+  // The rules that stop it say more, and a limited preview cannot know.
+  expect(withoutEffect({ ...preview, blocked: [{ policy: 'Q', people: ['Hana'] }] }, turn(true))).toBeUndefined();
+  expect(withoutEffect({ ...preview, partial: true }, turn(true))).toBeUndefined();
+  expect(withoutEffect({ ...preview, effects: [effect('hana', 'Hana', 'Notes', ['read'], [])] }, turn(true))).toBeUndefined();
 });

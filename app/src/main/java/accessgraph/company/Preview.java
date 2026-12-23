@@ -9,22 +9,30 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import accessgraph.AuthorizationEngine.Kind;
+import accessgraph.AuthorizationEngine.Mode;
+import accessgraph.AuthorizationEngine.Outcome;
+import accessgraph.company.Company.Rule;
 
 /**
  * Who would gain or lose access. The policy is null unless the change adds or alters one. The token identifies this
- * change with exactly what is shown. Confirming sends it back, so a confirmation cannot apply to something nobody was shown.
+ * change with exactly what is shown. Blocked explains why a policy that gives access gives some people none. Confirming sends it back, so a confirmation cannot apply to something nobody was shown.
  *
  * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
  * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
-public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText policy, boolean partial, String token) {
+public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText policy, List<Blocked> blocked, boolean partial, String token) {
     /** The document is null when the effect concerns administering the company. Roles and places are listed by name. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
 
     /** This part happens only once one of these people approves. Empty means an administrator must. */
     public record Waiting(String request, List<String> approvers) {}
+
+    /** These people fit the new policy, and this required rule still refuses them at least part of what it gives. */
+    public record Blocked(String policy, List<String> people) {}
 
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
     static Preview of(Change change, Company before, Company after, String actor, LocalDate date) {
@@ -50,8 +58,28 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
                         .map(id -> after.employees().get(id).name()).toList()))
                 .sorted(Comparator.comparing(Waiting::request)).toList();
         // Shows the logic of a policy that is new or different, so that it can be compared with the words.
-        var policy = after.rules().stream().filter(r -> !before.rules().contains(r)).findFirst().map(r -> PolicyText.of(r, after, documents)).orElse(null);
-        return new Preview(List.copyOf(effects), waiting, policy, partial, token(change, effects, waiting, policy));
+        var rule = after.rules().stream().filter(r -> !before.rules().contains(r)).findFirst();
+        var policy = rule.map(r -> PolicyText.of(r, after, documents)).orElse(null);
+        // Why someone is refused can reveal their record, so a partial preview leaves it out.
+        var blocked = partial ? List.<Blocked>of() : rule.map(r -> blocked(r, after, date)).orElse(List.of());
+        return new Preview(List.copyOf(effects), waiting, policy, blocked, partial, token(change, List.of(effects, waiting, blocked), policy));
+    }
+
+    private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {
+        if (!rule.enabled() || rule.kind() != Kind.GRANT) return List.of();
+        // On its own, the policy allows exactly what it was written to allow.
+        var alone = new Company(company.departments(), company.projects(), company.roles(), company.attributes(),
+                company.employees(), company.resources(), List.of(rule));
+        var people = new TreeMap<String, Set<String>>();
+        for (var employee : company.employees().keySet()) for (var document : company.resources().keySet()) {
+            var has = access(company, employee, document, date);
+            for (var action : Company.DOCUMENT_ACTIONS) if (!has.contains(action)) alone.allowed(employee, action, document, date)
+                    .ifPresent(request -> company.decide(request, Mode.EXPLAIN).trace().stream()
+                            .filter(c -> c.kind() == Kind.REQUIREMENT && c.outcome() != Outcome.PASSED && c.outcome() != Outcome.NOT_APPLICABLE)
+                            .forEach(c -> people.computeIfAbsent(c.name(), name -> new TreeSet<>()).add(employee)));
+        }
+        return people.entrySet().stream().map(e -> new Blocked(e.getKey(),
+                e.getValue().stream().map(id -> company.employees().get(id).name()).sorted().toList())).toList();
     }
 
     private static TreeSet<String> union(Set<String> before, Set<String> after) {
@@ -89,10 +117,10 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
     }
 
     /** A fingerprint, not a secret. Permission is checked separately when the change is confirmed. */
-    private static String token(Change change, List<Effect> effects, List<Waiting> waiting, PolicyText policy) {
+    private static String token(Change change, List<?> shown, PolicyText policy) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest((change + "\n" + effects + "\n" + waiting + "\n" + policy).getBytes(StandardCharsets.UTF_8)));
+                    .digest((change + "\n" + shown + "\n" + policy).getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

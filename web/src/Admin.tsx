@@ -2,19 +2,39 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
-import { approval, byPerson, summary } from './effects';
+import { approval, byPerson, list, summary, withoutEffect } from './effects';
 import { Logic, Policies } from './Policies';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
+import type { Section } from './Start';
 
 export type Proposal = { title: string; change: Change };
-type Props = { simulation: string; viewAs: string; loaded: number; permissions: string[]; onChanged: () => void };
+type Props = {
+  simulation: string;
+  viewAs: string;
+  loaded: number;
+  permissions: string[];
+  section: Section | undefined;
+  onSection: (section: Section) => void;
+  onChanged: () => void;
+};
+
+/** One of these permissions is enough to need the section. */
+const SECTIONS: [Section, string[]][] = [
+  ['People', ['edit_people', 'edit_attributes']],
+  ['Roles', ['assign_roles']],
+  ['Departments', ['edit_organization']],
+  ['Documents', ['edit_documents']],
+  ['Policies', ['edit_policies']],
+];
 
 /** The number in loaded goes up after every change, which loads the company again. */
-export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Props) {
+export function Admin({ simulation, viewAs, loaded, permissions, section, onSection, onChanged }: Props) {
   const [company, setCompany] = useState<Company>();
   const [error, setError] = useState<string>();
   const [proposal, setProposal] = useState<Proposal>();
+  // Opens on the requests if any are waiting. Answering the last one must not switch the section.
+  const [first, setFirst] = useState<Section>();
 
   useEffect(() => {
     let current = true;
@@ -22,6 +42,7 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
       (c) => {
         if (!current) return;
         setCompany(c);
+        setFirst((f) => f ?? (c.requests.length > 0 ? 'Requests' : undefined));
         setError(undefined);
       },
       (e: Error) => current && setError(e.message),
@@ -34,22 +55,34 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
   if (error) return <p className="error">{error}</p>;
   if (!company) return null;
   const propose: Propose = (title, change) => setProposal({ title, change });
+  const sections: Section[] = ['Requests', ...SECTIONS.filter(([, any]) => any.some((p) => permissions.includes(p))).map(([s]) => s)];
+  const shown = section && sections.includes(section) ? section : (first ?? sections[1] ?? 'Requests');
   return (
     <main className="admin">
-      <Requests requests={company.requests} propose={propose} />
-      {permissions.includes('edit_organization') && <Departments company={company} propose={propose} />}
-      {(permissions.includes('edit_people') || permissions.includes('edit_attributes')) && (
-        <People
-          company={company}
-          propose={propose}
-          canEdit={permissions.includes('edit_people')}
-          canRecord={permissions.includes('edit_attributes')}
-        />
-      )}
-      {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
-      {permissions.includes('edit_documents') && <Documents company={company} propose={propose} />}
-      {permissions.includes('assign_roles') && <Giving company={company} propose={propose} />}
-      {permissions.includes('edit_policies') && <Policies company={company} propose={propose} />}
+      <nav aria-label="Administration" className="sections">
+        {sections.map((s) => (
+          <button key={s} aria-pressed={s === shown} onClick={() => onSection(s)}>
+            {s}
+            {s === 'Requests' && company.requests.length > 0 && <span className="count">{company.requests.length}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="panel">
+        {shown === 'Requests' && <Requests requests={company.requests} propose={propose} />}
+        {shown === 'Departments' && <Departments company={company} propose={propose} />}
+        {shown === 'People' && (
+          <People
+            company={company}
+            propose={propose}
+            canEdit={permissions.includes('edit_people')}
+            canRecord={permissions.includes('edit_attributes')}
+          />
+        )}
+        {shown === 'Roles' && <Roles company={company} propose={propose} />}
+        {shown === 'Roles' && <Giving company={company} propose={propose} />}
+        {shown === 'Documents' && <Documents company={company} propose={propose} />}
+        {shown === 'Policies' && <Policies company={company} propose={propose} />}
+      </div>
       {proposal && (
         <Confirm
           simulation={simulation}
@@ -407,6 +440,19 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
         </div>
       )}
       {preview && <p>{summary(preview)}</p>}
+      {preview && <p>{withoutEffect(preview, change)}</p>}
+      {preview && preview.blocked.length > 0 && (
+        <div className="blocked">
+          <p>These people fit the policy, but a required rule still refuses them at least part of it:</p>
+          <ul>
+            {preview.blocked.map((b) => (
+              <li key={b.policy}>
+                <strong>{b.policy}</strong> refuses {list(b.people, 'and')}.
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {preview?.waiting.map((w) => (
         <p key={w.request} className="missing">
           {w.request} needs approval from {approval(w.approvers)}. Confirming sends the request.
