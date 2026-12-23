@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
-import { approval, byPerson, list, quoted, summary, withoutEffect } from './effects';
+import { approval, byPerson, givesRoles, list, quoted, summary, withoutEffect } from './effects';
 import { Facts } from './Facts';
 import { Logic, Policies } from './Policies';
 import { Places } from './Places';
@@ -321,10 +321,6 @@ function GivingForm({ person, company, propose }: { person: string; company: Com
       }}
     >
       <Choices title="Can give out" options={offered} chosen={roles} onChange={setRoles} />
-      <p className="detail">
-        They can take these roles away too, and pass this right on. Each role they give out still needs approval from
-        someone above it.
-      </p>
       <button>Preview</button>
     </form>
   );
@@ -409,6 +405,12 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
             ))}
           </ul>
         </div>
+      )}
+      {preview && givesRoles(preview, change) && (
+        <p className="missing">
+          They can take these roles away too, and pass this right on. Each role they give out still needs approval from
+          someone above it.
+        </p>
       )}
       {preview?.removal && (
         <p className="missing">

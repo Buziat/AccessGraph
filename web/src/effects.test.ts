@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Change, Effect, Preview } from './api';
-import { approval, byPerson, sentences, summary, withoutEffect } from './effects';
+import { approval, byPerson, givesRoles, sentences, summary, withoutEffect } from './effects';
 
 const effect = (employee: string, name: string, documentName: string | null, gained: string[], lost: string[]): Effect => ({
   employee,
@@ -81,4 +81,16 @@ test('a policy that changes nothing says why', () => {
   expect(withoutEffect({ ...preview, blocked: [{ policy: 'Q', people: ['Hana'] }] }, turn(true))).toBeUndefined();
   expect(withoutEffect({ ...preview, partial: true }, turn(true))).toBeUndefined();
   expect(withoutEffect({ ...preview, effects: [effect('hana', 'Hana', 'Notes', ['read'], [])] }, turn(true))).toBeUndefined();
+});
+
+test('the note about giving out roles needs someone who gains that right', () => {
+  const preview: Preview = { effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' };
+  const giving = (...roles: string[]): Change => ({ type: 'set_giving', employee: 'omar', roles });
+  const gained = { ...preview, effects: [effect('omar', 'Omar', null, ['assign_role:Lead'], [])] };
+  expect(givesRoles(gained, giving('lead'))).toBe(true);
+  // An administrator could already do it, and taking the right away gives nothing.
+  expect(givesRoles(preview, giving('lead'))).toBe(false);
+  expect(givesRoles({ ...preview, effects: [effect('omar', 'Omar', null, [], ['assign_role:Lead'])] }, giving())).toBe(false);
+  expect(givesRoles({ ...preview, partial: true }, giving('lead'))).toBe(true);
+  expect(givesRoles(gained, { type: 'remove_person', person: 'omar' })).toBe(false);
 });

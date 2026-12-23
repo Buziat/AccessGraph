@@ -42,6 +42,10 @@ const RECORD = 'record_fact:';
 const APPROVE = 'approve_members:';
 const ANSWER = 'approve_access:';
 
+/** Whether someone gains the right to give out a role. Administrators already have it, and a partial preview may not show it. */
+export const givesRoles = ({ effects, partial }: Preview, change: Change) =>
+  change.type === 'set_giving' && change.roles.length > 0 && (partial || effects.some((e) => e.gained.some((a) => a.startsWith(GIVE_ROLE))));
+
 const named = (actions: string[], prefix: string) => actions.filter((a) => a.startsWith(prefix)).map((a) => a.slice(prefix.length));
 
 /** Says who has to approve. Any one of them is enough. */
