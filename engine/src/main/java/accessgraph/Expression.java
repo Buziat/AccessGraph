@@ -25,19 +25,24 @@ public sealed interface Expression {
     record Not(Expression child) implements Expression {
         public Not { Objects.requireNonNull(child); }
     }
-    /** Compares two single values, or tests whether a list on the left contains a value. */
+    /** Compares two single values. */
     record Compare(Operand left, Operator operator, Operand right) implements Expression {
         public Compare { requireAll(left, operator, right); }
     }
-    /** True when every item in the list passes the comparison. An empty list is UNKNOWN. */
-    record Every(Operand list, Operator operator, Operand right) implements Expression {
-        public Every {
-            requireAll(list, operator, right);
-            if (operator == Operator.CONTAINS) throw new IllegalArgumentException("List items are single values");
-        }
+    /** True when at least one item passes the comparison. An empty list is FALSE. */
+    record AnyItem(Operand list, Operator operator, Operand right) implements Expression {
+        public AnyItem { requireAll(list, operator, right); }
+    }
+    /** True when every item passes the comparison. An empty list is UNKNOWN. */
+    record EveryItem(Operand list, Operator operator, Operand right) implements Expression {
+        public EveryItem { requireAll(list, operator, right); }
+    }
+    /** True when the list has at least one item. An empty list is FALSE. */
+    record HasItems(Operand list) implements Expression {
+        public HasItems { Objects.requireNonNull(list); }
     }
 
-    enum Operator { EQUAL, NOT_EQUAL, LESS, LESS_OR_EQUAL, GREATER, GREATER_OR_EQUAL, CONTAINS }
+    enum Operator { EQUAL, NOT_EQUAL, LESS, LESS_OR_EQUAL, GREATER, GREATER_OR_EQUAL }
 
     sealed interface Operand {}
     record Attribute(String name) implements Operand {
@@ -159,33 +164,38 @@ final class Evaluation {
             case Expression.Compare c -> {
                 var left = resolve(c.left(), facts);
                 var right = resolve(c.right(), facts);
-                if (left == null || right == null) yield new Leaf(UNKNOWN, Expression.Reason.MISSING);
-                if (c.operator() != Expression.Operator.CONTAINS) yield compare(left, c.operator(), right);
-                if (!(left instanceof List<?> items)) yield new Leaf(UNKNOWN, Expression.Reason.TYPE_MISMATCH);
-                var found = new Leaf(FALSE, Expression.Reason.COMPARED);
-                for (var item : items) {
-                    var match = compare(item, Expression.Operator.EQUAL, right);
-                    if (match.value() == TRUE) yield match;
-                    if (match.value() == UNKNOWN) found = match;
-                }
-                yield found;
+                yield left == null || right == null
+                        ? new Leaf(UNKNOWN, Expression.Reason.MISSING) : compare(left, c.operator(), right);
             }
-            case Expression.Every e -> {
-                var list = resolve(e.list(), facts);
-                var right = resolve(e.right(), facts);
-                if (list == null || right == null) yield new Leaf(UNKNOWN, Expression.Reason.MISSING);
+            case Expression.AnyItem a -> items(a.list(), a.operator(), a.right(), facts, TRUE);
+            case Expression.EveryItem e -> items(e.list(), e.operator(), e.right(), facts, FALSE);
+            case Expression.HasItems h -> {
+                var list = resolve(h.list(), facts);
+                if (list == null) yield new Leaf(UNKNOWN, Expression.Reason.MISSING);
                 if (!(list instanceof List<?> items)) yield new Leaf(UNKNOWN, Expression.Reason.TYPE_MISMATCH);
-                if (items.isEmpty()) yield new Leaf(UNKNOWN, Expression.Reason.EMPTY_LIST);
-                var all = new Leaf(TRUE, Expression.Reason.COMPARED);
-                for (var item : items) {
-                    var match = compare(item, e.operator(), right);
-                    if (match.value() == FALSE) yield match;
-                    if (match.value() == UNKNOWN) all = match;
-                }
-                yield all;
+                yield items.isEmpty() ? new Leaf(FALSE, Expression.Reason.EMPTY_LIST)
+                        : new Leaf(TRUE, Expression.Reason.COMPARED);
             }
             default -> throw new IllegalStateException("Not a comparison");
         };
+    }
+
+    /** One item with the deciding value settles the check. TRUE decides "any" and FALSE decides "every". */
+    private static Leaf items(Expression.Operand listOperand, Expression.Operator operator,
+                              Expression.Operand rightOperand, Facts facts, Truth deciding) {
+        var list = resolve(listOperand, facts);
+        var right = resolve(rightOperand, facts);
+        if (list != null && !(list instanceof List<?>)) return new Leaf(UNKNOWN, Expression.Reason.TYPE_MISMATCH);
+        if (list instanceof List<?> none && none.isEmpty())
+            return new Leaf(deciding == TRUE ? FALSE : UNKNOWN, Expression.Reason.EMPTY_LIST);
+        if (list == null || right == null) return new Leaf(UNKNOWN, Expression.Reason.MISSING);
+        var result = new Leaf(not(deciding), Expression.Reason.COMPARED);
+        for (var item : (List<?>) list) {
+            var match = compare(item, operator, right);
+            if (match.value() == deciding) return match;
+            if (match.value() == UNKNOWN) result = match;
+        }
+        return result;
     }
 
     private static Object resolve(Expression.Operand operand, Facts facts) {
@@ -214,7 +224,6 @@ final class Evaluation {
             case LESS_OR_EQUAL -> order <= 0;
             case GREATER -> order > 0;
             case GREATER_OR_EQUAL -> order >= 0;
-            case CONTAINS -> throw new IllegalStateException("CONTAINS is handled by its list");
         };
         return new Leaf(matches ? TRUE : FALSE, Expression.Reason.COMPARED);
     }

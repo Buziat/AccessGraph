@@ -26,8 +26,12 @@ public final class ExpressionTest {
         return new Compare(new Attribute(attribute), operator, new Literal(value));
     }
 
+    private static Expression any(String attribute, Operator operator, Object value) {
+        return new AnyItem(new Attribute(attribute), operator, new Literal(value));
+    }
+
     private static Expression every(String attribute, Operator operator, Object value) {
-        return new Every(new Attribute(attribute), operator, new Literal(value));
+        return new EveryItem(new Attribute(attribute), operator, new Literal(value));
     }
 
     private static Expression and(Expression... children) { return new And(List.of(children)); }
@@ -48,7 +52,7 @@ public final class ExpressionTest {
                 "user.expiry_dates", List.of()));
 
         // 1. Unknown matters only when it could change the answer.
-        var engineeringOrClearance = or(compare("user.departments", CONTAINS, "Engineering"),
+        var engineeringOrClearance = or(any("user.departments", EQUAL, "Engineering"),
                 compare("user.clearance", GREATER_OR_EQUAL, 3));
         expect(Decision.PERMIT, decide(sally, Kind.GRANT, engineeringOrClearance));
         var notExpiredContractor = not(and(compare("user.contractor", EQUAL, true),
@@ -63,6 +67,22 @@ public final class ExpressionTest {
             expect(Decision.DENY, decide(sally, kind, allCurrent));
             expect(Decision.DENY, decide(sally, kind, not(allCurrent)));
         }
+
+        // "Any" over an empty list is false, so a policy can ask whether someone has any at all.
+        var hasAny = new HasItems(new Attribute("user.expiry_dates"));
+        var anyExpired = any("user.expiry_dates", LESS, LocalDate.of(2026, 12, 22));
+        expect(FALSE, hasAny.evaluate(sally));
+        expect(FALSE, anyExpired.evaluate(sally));
+        expect(Reason.EMPTY_LIST, anyExpired.explain(sally).getFirst().reason());
+        expect(Decision.PERMIT, decide(sally, Kind.REQUIREMENT, not(anyExpired)));
+        // The accepted cost: "none expired" alone grants to someone with none. Adding hasAny closes that.
+        expect(Decision.PERMIT, decide(sally, Kind.GRANT, not(anyExpired)));
+        expect(Decision.DENY, decide(sally, Kind.GRANT, and(hasAny, not(anyExpired))));
+        var certified = new Facts(Map.of("user.expiry_dates", List.of(LocalDate.of(2027, 6, 1))));
+        expect(Decision.PERMIT, decide(certified, Kind.GRANT, and(hasAny, not(anyExpired))));
+        // A missing list is still unknown. We do not know whether she has any.
+        expect(UNKNOWN, hasAny.evaluate(new Facts(Map.of())));
+        expect(UNKNOWN, anyExpired.evaluate(new Facts(Map.of())));
 
         // 3. NOT cannot turn a missing record into permission. A known false can.
         var notInvestigated = not(compare("user.under_investigation", EQUAL, true));
@@ -86,14 +106,16 @@ public final class ExpressionTest {
 
         expect(TRUE, every("scores", GREATER_OR_EQUAL, 70).evaluate(facts));
         expect(FALSE, every("scores", GREATER, 70).evaluate(facts));
-        expect(TRUE, compare("scores", CONTAINS, 90).evaluate(facts));
-        expect(FALSE, compare("scores", CONTAINS, 80).evaluate(facts));
-        expect(FALSE, compare("none", CONTAINS, 80).evaluate(facts));
+        expect(TRUE, any("scores", EQUAL, 90).evaluate(facts));
+        expect(FALSE, any("scores", EQUAL, 80).evaluate(facts));
+        expect(TRUE, any("scores", GREATER, 70).evaluate(facts));
+        expect(FALSE, any("none", EQUAL, 80).evaluate(facts));
+        expect(TRUE, new HasItems(new Attribute("scores")).evaluate(facts));
 
         // Bad comparisons stay unknown under NOT and carry a different reason from missing data.
         for (var bad : List.of(compare("level", EQUAL, "3"), compare("name", LESS, "Beginner"),
-                compare("scores", EQUAL, 70), compare("scores", CONTAINS, "70"), compare("level", CONTAINS, 3),
-                every("level", EQUAL, 3))) {
+                compare("scores", EQUAL, 70), any("scores", EQUAL, "70"), any("level", EQUAL, 3),
+                every("level", EQUAL, 3), new HasItems(new Attribute("level")))) {
             expect(UNKNOWN, not(bad).evaluate(facts));
             expect(Reason.TYPE_MISMATCH, bad.explain(facts).getFirst().reason());
         }
@@ -104,7 +126,6 @@ public final class ExpressionTest {
         rejects(() -> new Literal(null));
         rejects(() -> new Literal(1.5));
         rejects(() -> new Literal(List.of(List.of(1))));
-        rejects(() -> every("scores", CONTAINS, 1));
     }
 
     private static void explanations() {
@@ -138,7 +159,7 @@ public final class ExpressionTest {
             case Or o -> o.children().stream().anyMatch(c -> classical(c, values));
             case Not n -> !classical(n.child(), values);
             case Compare c -> (boolean) values.get(((Attribute) c.left()).name());
-            case Every e -> throw new AssertionError("Not generated");
+            default -> throw new AssertionError("Not generated");
         };
     }
 
