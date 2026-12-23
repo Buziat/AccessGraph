@@ -36,6 +36,7 @@ import accessgraph.company.Company;
 import accessgraph.company.Company.*;
 import accessgraph.company.CompanyService;
 import accessgraph.company.CompanyStore;
+import accessgraph.company.Explanation;
 import accessgraph.company.History;
 import accessgraph.company.PolicyJson;
 import accessgraph.company.PolicySentence;
@@ -354,7 +355,7 @@ public class CompanyController {
 
     /** Explains one decision. People can ask about themselves. Asking about others needs permission. */
     @PostMapping("/{simulation}/decisions")
-    Result decide(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @RequestBody Question question) {
+    Explanation decide(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @RequestBody Question question) {
         var company = store.load(simulation);
         needs(question.employee(), "employee");
         needs(question.action(), "action");
@@ -364,11 +365,12 @@ public class CompanyController {
         else if (question.resource() != null && !company.canSee(actor, question.resource(), LocalDate.now())
                 && !company.mayAdminister(actor, "inspect_access", LocalDate.now()))
             throw new IllegalArgumentException("Unknown id " + question.resource());
-        var result = company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
+        var request = new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
                 Optional.ofNullable(question.project()), Optional.ofNullable(question.role()),
                 Optional.<Ask>ofNullable(question.place()).or(() -> Optional.ofNullable(question.assignment())),
-                Optional.ofNullable(question.fact()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
-        return company.explained(result, actor, LocalDate.now());
+                Optional.ofNullable(question.fact()), LocalDate.now());
+        var result = company.decide(request, question.mode() == null ? Mode.EXPLAIN : question.mode());
+        return Explanation.of(company, request, result, actor, LocalDate.now());
     }
 
     /** The links from a person to each document they can see. Everyone can see their own. Seeing someone else's needs permission. */

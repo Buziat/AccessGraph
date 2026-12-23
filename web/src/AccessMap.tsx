@@ -48,9 +48,11 @@ export function AccessMap({ simulation, viewAs, loaded, people }: Props) {
   return (
     <div className="map" aria-busy={data.employee !== employee}>
       <section aria-labelledby="map">
-        <h2 id="map">How {data.name} gets access</h2>
-        <div className="filters">
-          {people.length > 0 && (
+        <h2 id="map" className="unseen">
+          How {data.name} gets access
+        </h2>
+        {people.length > 0 && (
+          <div className="filters">
             <label>
               Show the map of
               <select value={employee} onChange={(e) => setChosen(e.target.value)}>
@@ -61,12 +63,8 @@ export function AccessMap({ simulation, viewAs, loaded, people }: Props) {
                 ))}
               </select>
             </label>
-          )}
-          <button disabled={!selected} onClick={() => setSelected(undefined)}>
-            Show everything
-          </button>
-        </div>
-        <p className="detail">Point at a line to see why. Select a box to see only what leads there.</p>
+          </div>
+        )}
         <Drawing key={data.employee} map={data} selected={selected} onSelect={setSelected} />
         <ul className="legend">
           {LEGEND.map(({ tone, text }) => (
@@ -103,12 +101,17 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
     if (box) box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
   }, [map]);
 
-  const shown = all.filter((e) => !selected || (selected.type === 'document' ? e.document.id : e.via) === selected.id);
+  // A connection is shown with only its person. A document is shown with everything that leads to it.
+  const shown = all.filter((e) => !selected || (selected.type === 'document' && e.document.id === selected.id));
   const showsConnection = (id: string) => !selected || (selected.type === 'connection' && selected.id === id) || shown.some((e) => e.via === id);
-  const showsDocument = (id: string) => !selected || (selected.type === 'document' && selected.id === id) || shown.some((e) => e.document.id === id);
+  const showsDocument = (id: string) => !selected || (selected.type === 'document' && selected.id === id);
   const select = (type: Selected['type'], id: string) => {
     setTip(undefined);
     onSelect(selected?.type === type && selected.id === id ? undefined : { type, id });
+  };
+  const showAll = () => {
+    setTip(undefined);
+    onSelect(undefined);
   };
   const show = (text: Why, x: number, y: number) => {
     const box = frame.current!.getBoundingClientRect();
@@ -139,13 +142,19 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
   return (
     <div className="drawing" ref={frame} onKeyDown={(e) => e.key === 'Escape' && setTip(undefined)}>
       <div className="scroll" ref={scroll} onScroll={() => setTip(undefined)}>
-        <svg viewBox={`0 ${top} ${width} ${bottom - top}`} role="group" aria-label={`Map of the access of ${map.name}`}>
+        <svg
+          viewBox={`0 ${top} ${width} ${bottom - top}`}
+          role="group"
+          aria-label={`Map of the access of ${map.name}`}
+          // The empty space around the boxes leads back to the whole map.
+          onClick={(e) => e.target === e.currentTarget && showAll()}
+        >
           {map.connections.filter((c) => showsConnection(c.id)).map((c) => {
             const to = connections[c.id]!;
             return line(c.id, `M${person.x} ${person.y}L${to.x} ${to.y}`, strongest(c.id, all), what(map, c, all));
           })}
           {shown.map((e) => line(e.id, paths[e.id]!, e.tone, why(map, e)))}
-          <Box className="box person" at={person} name={map.name} detail={selected ? 'Show everything' : 'Person'} onPick={() => onSelect(undefined)} />
+          <Box className="box person" at={person} name={map.name} detail="Person" onPick={showAll} />
           {map.connections.filter((c) => showsConnection(c.id)).map((c) => (
             <Box
               key={c.id}
@@ -248,43 +257,46 @@ function Lines({ lines }: { lines: Line[] }) {
 
 type DetailsProps = { map: Data; selected: Selected; simulation: string; viewAs: string; loaded: number };
 
-/** The same reasons as on the lines, and for a document the full decisions. */
+/** One sentence about a connection. For a document, the same reasons as on the lines and the full decisions. */
 function Details({ map, selected, simulation, viewAs, loaded }: DetailsProps) {
   const all = edges(map);
   const document = selected.type === 'document' ? map.documents.find((d) => d.id === selected.id) : undefined;
   const connection = selected.type === 'connection' ? map.connections.find((c) => c.id === selected.id) : undefined;
   if (!document && !connection) return null;
-  const own: { edge: Edge; text: Why }[] = all
-    .filter((e) => (document ? e.document.id === document.id : e.via === connection!.id))
-    .map((edge) => ({ edge, text: why(map, edge) }));
+  if (!document)
+    return (
+      <section aria-live="polite">
+        <p>{what(map, connection!, all).title}</p>
+      </section>
+    );
+  const own: { edge: Edge; text: Why }[] = all.filter((e) => e.document.id === document.id).map((edge) => ({ edge, text: why(map, edge) }));
   return (
     <section aria-labelledby="path" aria-live="polite">
-      <h2 id="path">{document ? `${map.name} and ${document.name}` : what(map, connection!, all).title}</h2>
-      {connection && own.length === 0 && <Lines lines={what(map, connection, all).lines} />}
+      <h2 id="path">
+        {map.name} and {document.name}
+      </h2>
       <ul className="routes">
         {own.map(({ edge, text }) => (
           <li key={edge.id}>
-            <h3>{edge.via === null || connection ? text.title : `${map.name} → ${text.title}`}</h3>
+            <h3>{edge.via === null ? text.title : `${map.name} → ${text.title}`}</h3>
             <Lines lines={text.lines} />
             {text.note && <p className="detail">{text.note}</p>}
           </li>
         ))}
       </ul>
-      {document && (
-        <div className="decisions">
-          {document.access.map((access) => (
-            <Decision
-              key={`${map.employee} ${document.id} ${access.action} ${loaded}`}
-              simulation={simulation}
-              viewAs={viewAs}
-              employee={map.employee}
-              name={map.name}
-              document={document.id}
-              access={access}
-            />
-          ))}
-        </div>
-      )}
+      <div className="decisions">
+        {document.access.map((access) => (
+          <Decision
+            key={`${map.employee} ${document.id} ${access.action} ${loaded}`}
+            simulation={simulation}
+            viewAs={viewAs}
+            employee={map.employee}
+            name={map.name}
+            document={document.id}
+            access={access}
+          />
+        ))}
+      </div>
     </section>
   );
 }

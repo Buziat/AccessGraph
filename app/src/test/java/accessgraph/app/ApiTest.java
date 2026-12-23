@@ -157,8 +157,8 @@ class ApiTest {
         assertEquals(List.of("api[read, approve]", "banana-plan[]", "handbook[read]", "manual[read]",
                 "prototype[read, approve]"), documents("omar"));
         assertEquals(List.of("forecast[]", "handbook[read]", "hermes-budget[]", "hermes-plan[]"), documents("henry"));
-        // Administering the company does not include reading its documents.
-        assertEquals(List.of("handbook[read]"), documents("bob"));
+        // An administrator can do everything, whatever the policies say.
+        assertEquals(List.of("api", "banana-plan", "forecast", "handbook", "hermes-budget", "hermes-plan", "manual", "prototype").stream().map(id -> id + "[read, approve]").toList(), documents("bob"));
         assertEquals(9, send("GET", simulation + "/people", null, null).body().size());
     }
 
@@ -356,7 +356,7 @@ class ApiTest {
         }
         // Someone who may inspect access gets the real answer.
         assertEquals("DENY", decision("bob", "sally", "discover", "forecast"));
-        assertEquals("DENY", decision("bob", "bob", "read", "forecast"));
+        assertEquals("PERMIT", decision("bob", "bob", "read", "forecast"));
     }
 
     /** "Unless specifically changed." One policy hides a document and another reveals one. */
@@ -419,14 +419,43 @@ class ApiTest {
     @Test
     void administratorCannotBeLockedOut() throws Exception {
         expectChange(204, "bob", policy("everyone", BLOCK_EVERYTHING));
-        assertEquals("DENY", decision("bob", "bob", "read", "handbook"));
+        for (var action : List.of("discover", "read", "approve")) for (var document : SampleCompany.create().resources().keySet()) assertEquals("PERMIT", decision("bob", "bob", action, document));
+        // Others are stopped by it, and it takes the company-wide role to get past.
+        assertEquals("DENY", decision("bob", "henry", "read", "handbook"));
         var explanation = send("POST", simulation + "/decisions", "bob", "{\"employee\":\"bob\",\"action\":\"edit_policies\"}").body();
         assertEquals("PERMIT", explanation.get("decision").stringValue());
         // The explanation is honest. The requirement did fail, and the protected rule overrode it.
-        assertTrue(explanation.toString().contains("\"name\":\"Protected administrator rule\",\"kind\":\"GRANT\",\"outcome\":\"PASSED\""));
+        assertTrue(explanation.toString().contains("\"name\":\"Administrators can do everything\",\"kind\":\"GRANT\",\"outcome\":\"PASSED\""));
         assertTrue(explanation.toString().contains("\"name\":\"Everyone needs training\",\"kind\":\"REQUIREMENT\",\"outcome\":\"UNKNOWN_CONDITION\""));
-        expectChange(204, "bob", policy("everyone", BLOCK_EVERYTHING.replace("\"enabled\": true", "\"enabled\": false")));
-        assertEquals("PERMIT", decision("bob", "bob", "read", "handbook"));
+        // It ends with the role.
+        expectChange(204, "bob", role("assign_role", "sally", "administrator", "company", null));
+        assertTrue(documents("sally").contains("forecast[read, approve]"));
+        expectChange(204, "bob", role("remove_role", "bob", "administrator", "company", null));
+        assertEquals(List.of(), documents("bob"));
+    }
+
+    /** What the page shows for "Information missing". */
+    @Test
+    void anExplanationSaysWhatIsMissing() throws Exception {
+        assertEquals(Map.of("Training completed", "[Henry has no record of “Training completed”.]"), missing("henry", "henry", "read", "hermes-plan"));
+        // Sally leads Banana, but this document belongs to no project.
+        assertEquals(Map.of("Project leads approve for their project", "[API Design is not part of any project, so nobody can act for one.]"),
+                missing("sally", "sally", "approve", "api"));
+        // Someone who inspects others reads whose record it is.
+        assertEquals("[Henry has no record of “Training completed”.]", missing("bob", "henry", "read", "hermes-plan").get("Training completed"));
+        // Training no longer matters once the document is public, so nothing is missing.
+        assertEquals(Map.of(), missing("henry", "henry", "read", "handbook"));
+    }
+
+    private Map<String, String> missing(String viewAs, String employee, String action, String document) throws Exception {
+        var found = new java.util.TreeMap<String, String>();
+        for (var check : send("POST", simulation + "/decisions", viewAs, "{\"employee\":\"" + employee + "\",\"action\":\"" + action
+                + "\",\"resource\":\"" + document + "\"}").body().get("trace")) {
+            var texts = check.get("missing").valueStream().map(JsonNode::stringValue).toList();
+            assertEquals(check.get("outcome").stringValue().startsWith("UNKNOWN"), !texts.isEmpty(), check.toString());
+            if (!texts.isEmpty()) found.put(check.get("name").stringValue(), texts.toString());
+        }
+        return found;
     }
 
     @Test
@@ -746,7 +775,7 @@ class ApiTest {
     @Test
     void documentsAreAddedChangedAndRemoved() throws Exception {
         var added = preview("bob", document(null, "Layoff Plan", "internal")).body().get("effects");
-        assertEquals("[\"discover\"]", added.get(0).get("gained").toString());
+        assertEquals("[\"discover\",\"read\",\"approve\"]", added.get(0).get("gained").toString());
         assertEquals("Maya", added.get(1).get("name").stringValue());
         assertEquals("[\"discover\",\"read\"]", added.get(1).get("gained").toString());
         // Nora manages the department that owns it.
@@ -1012,10 +1041,8 @@ class ApiTest {
         assertTrue(!documents("sally").contains("prototype[]"));
         expectChange(204, "sally", reading("decline", "sally", "prototype"));
         assertEquals("Took back the request for Sally reading Kiwi Prototype / Sally", history("").getFirst());
-        // An administrator is the only one who can answer their own request.
-        expectChange(204, "bob", reading("request_access", null, "hermes-plan"));
-        expectChange(204, "bob", reading("approve", "bob", "hermes-plan"));
-        assertEquals("PERMIT", decision("bob", "bob", "read", "hermes-plan"));
+        // An administrator can read everything already.
+        refused(400, "bob", reading("request_access", null, "hermes-plan"), "You can already read this document");
         expectChange(400, "hana", reading("request_access", null, "forecast"));
         assertEquals(preview("hana", reading("request_access", null, "nonsense")).body().toString().replace("nonsense", "forecast"),
                 preview("hana", reading("request_access", null, "forecast")).body().toString());
@@ -1225,8 +1252,8 @@ class ApiTest {
         var everyone = sentence(false, "\"type\":\"EVERYONE\"", "\"read\"", "\"type\":\"SENSITIVITY\",\"value\":\"restricted\"");
         var shown = preview("bob", everyone).body();
         assertEquals("[]", shown.get("effects").toString());
-        assertEquals("[{\"policy\":\"Restricted documents need project membership\",\"people\":[\"Bob\",\"Hana\",\"Henry\",\"Maya\",\"Nora\",\"Priya\",\"Sally\",\"Victor\"]},"
-                + "{\"policy\":\"Training completed\",\"people\":[\"Bob\",\"Henry\"]}]", shown.get("blocked").toString());
+        assertEquals("[{\"policy\":\"Restricted documents need project membership\",\"people\":[\"Hana\",\"Henry\",\"Maya\",\"Nora\",\"Priya\",\"Sally\",\"Victor\"]},"
+                + "{\"policy\":\"Training completed\",\"people\":[\"Henry\"]}]", shown.get("blocked").toString());
         expectChange(204, "bob", everyone);
         assertEquals("DENY", decision("bob", "hana", "read", "prototype"));
 
@@ -1403,7 +1430,8 @@ class ApiTest {
 
         // Administration is part of the effects.
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
-        assertEquals(1, promoted.size());
+        // Every document has something she could not do before.
+        assertEquals(1 + 8, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
         // Eight other rights, each of the eight roles, and new members of nine departments and projects.
         assertEquals(25, promoted.get(0).get("gained").size());

@@ -1,17 +1,16 @@
-import type { Check, Result } from './api';
+import type { Check, Result, Step } from './api';
 
 /** Turns the server's trace into plain language. It never changes or second-guesses the decision. */
 export type Explanation = {
   reason: string;
   /** Rules everyone must meet. One that is not met blocks access. */
-  required: Check[];
+  required: Step[];
   /** Ways to get access. One match is enough. */
-  grants: Check[];
-  notApplicable: Check[];
+  grants: Step[];
 };
 
 const quoted = (checks: Check[]) => checks.map((c) => `“${c.name}”`).join(' and ');
-const isUnknown = (c: Check) => c.outcome === 'UNKNOWN_TARGET' || c.outcome === 'UNKNOWN_CONDITION';
+export const isUnknown = (c: Check) => c.outcome === 'UNKNOWN_TARGET' || c.outcome === 'UNKNOWN_CONDITION';
 
 export function interpret(name: string, { decision, trace }: Result): Explanation {
   const applicable = trace.filter((c) => c.outcome !== 'NOT_APPLICABLE');
@@ -22,12 +21,14 @@ export function interpret(name: string, { decision, trace }: Result): Explanatio
     reason: decision === 'PERMIT' ? permitted(matching, required) : denied(name, matching, required),
     required,
     grants,
-    notApplicable: trace.filter((c) => c.outcome === 'NOT_APPLICABLE'),
   };
 }
 
 function permitted(matching: Check[], required: Check[]): string {
   const waived = required.filter((c) => c.outcome === 'WAIVED');
+  // A required rule stops everyone except administrators, so nothing else can explain this.
+  const ignored = required.filter((c) => c.outcome === 'FAILED' || isUnknown(c));
+  if (ignored.length > 0) return `Administrators can do everything. ${quoted(ignored)} ${ignored.length === 1 ? 'is' : 'are'} not met and would stop anyone else.`;
   if (waived.length > 0) return `Access comes from ${quoted(matching)}. The approved exception goes past ${quoted(waived)}.`;
   const rules = required.length > 0 ? 'Every required rule is met, and access' : 'Access';
   return `${rules} comes from ${quoted(matching)}.`;

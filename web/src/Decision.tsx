@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import * as api from './api';
-import type { Check, Result } from './api';
-import { describe, interpret } from './explain';
+import type { Result, Step } from './api';
+import { describe, interpret, isUnknown } from './explain';
 
 /** The employee is whose access this is, and the name is theirs. */
 type Props = { simulation: string; viewAs: string; employee: string; name: string; document: string; access: api.Access };
@@ -24,37 +24,34 @@ export function Decision({ simulation, viewAs, employee, name, document, access 
 
   if (error) return <p className="error">{error}</p>;
   if (!result) return null;
-  const { reason, required, grants, notApplicable } = interpret(name, result);
+  const { reason, required, grants } = interpret(name, result);
   const permitted = result.decision === 'PERMIT';
   return (
     <article className={permitted ? 'permit' : 'deny'}>
       <h3>
         {permitted ? '✓' : '✕'} {name} {permitted ? 'can' : 'cannot'} {access.action} this
       </h3>
-      <p>{reason}</p>
-      <Checks title="Required rules" note="All of these must be met." checks={required} />
-      <Checks title="Ways to get access" note="One match is enough." checks={grants} />
-      {notApplicable.length > 0 && (
-        <details>
-          <summary>Policies that do not apply here ({notApplicable.length})</summary>
-          <ul>
-            {notApplicable.map((c, i) => (
-              <li key={i}>{c.name}</li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <Hint label={`Why was this ${permitted ? 'approved' : 'denied'}?`}>
+        <p>{reason}</p>
+        <p>
+          <strong>Required rules</strong> hold for everyone except administrators. If one is not met, or cannot be checked, access is
+          denied, unless an approved exception goes past it.
+        </p>
+        <p>
+          <strong>Ways to get access</strong> need only one match. With no match, access is denied.
+        </p>
+      </Hint>
+      <Checks title="Required rules" checks={required} />
+      <Checks title="Ways to get access" checks={grants} />
     </article>
   );
 }
 
-function Checks({ title, note, checks }: { title: string; note: string; checks: Check[] }) {
+function Checks({ title, checks }: { title: string; checks: Step[] }) {
   if (checks.length === 0) return null;
   return (
     <>
-      <h4>
-        {title} <span className="detail">{note}</span>
-      </h4>
+      <h4>{title}</h4>
       <ul className="checks">
         {checks.map((check, i) => {
           const { symbol, text, tone } = describe(check);
@@ -62,11 +59,54 @@ function Checks({ title, note, checks }: { title: string; note: string; checks: 
             <li key={i} className={tone}>
               <span aria-hidden="true">{symbol}</span>
               <span>{check.name}</span>
-              <span className="outcome">{text}</span>
+              {isUnknown(check) ? (
+                <Hint label={text}>
+                  {check.missing.map((m) => (
+                    <p key={m}>{m}</p>
+                  ))}
+                  <p>{check.kind === 'GRANT' ? 'So this way cannot give access.' : 'So this rule counts as not met.'}</p>
+                </Hint>
+              ) : (
+                // The dash already says that a way does not match.
+                <span className={tone === 'neutral' ? 'unseen' : 'outcome'}>{text}</span>
+              )}
             </li>
           );
         })}
       </ul>
     </>
+  );
+}
+
+/** Words that explain themselves when pointed at, focused or tapped. */
+function Hint({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const touched = useRef(false);
+  const id = useId();
+  return (
+    <div
+      className="hint"
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setOpen(true)}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && setOpen(false)}
+      onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-describedby={open ? id : undefined}
+        onPointerDown={(e) => (touched.current = e.pointerType !== 'mouse')}
+        onFocus={(e) => e.currentTarget.matches(':focus-visible') && setOpen(true)}
+        onBlur={() => setOpen(false)}
+        // A mouse has already opened it by getting here.
+        onClick={() => setOpen(!touched.current || !open)}
+      >
+        {label}
+      </button>
+      {open && (
+        <div className="bubble" id={id} role="tooltip">
+          {children}
+        </div>
+      )}
+    </div>
   );
 }

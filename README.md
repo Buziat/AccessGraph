@@ -41,7 +41,7 @@ Start a simulation, then use its id in every other request. The `View-As` header
 | `GET /{id}/profile` | Show what the company records about this person |
 | `GET /{id}/permissions` | List what this person can administer |
 | `GET /{id}/documents` | List the documents this person can see, and whether each action is allowed |
-| `POST /{id}/decisions` | Explain one decision |
+| `POST /{id}/decisions` | Explain one decision, and what was missing where a policy could not be checked |
 | `GET /{id}/map/{employee}` | Show how this person reaches each document they can see. Someone else’s map needs the right to inspect access |
 | `GET /{id}/administration` | Load what this person needs for the changes they may make |
 | `GET /{id}/access` | Show everyone’s roles, rights and access |

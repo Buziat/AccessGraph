@@ -16,7 +16,9 @@ export function Documents({ simulation, viewAs, name, documents, loaded, onChang
   return (
     <div className="columns">
       <section aria-labelledby="documents">
-        <h2 id="documents">Documents {name} can see</h2>
+        <h2 id="documents" className="unseen">
+          Documents {name} can see
+        </h2>
         {documents.length === 0 && <p>There are no documents to show.</p>}
         <ul className="documents">
           {documents.map((d) => (
@@ -36,11 +38,11 @@ export function Documents({ simulation, viewAs, name, documents, loaded, onChang
           ))}
         </ul>
       </section>
-      <section aria-labelledby="access" aria-live="polite">
-        <h2 id="access">{document ? document.name : 'Access details'}</h2>
-        {document && !canOpen(document) && <Ask name={name} document={document} onAsk={setProposal} />}
-        {document ? (
-          document.access.map((access) => (
+      {document && (
+        <section aria-labelledby="access" aria-live="polite">
+          <h2 id="access">{document.name}</h2>
+          {!canOpen(document) && <Ask name={name} document={document} onAsk={setProposal} />}
+          {document.access.map((access) => (
             <Decision
               key={`${document.id} ${access.action} ${loaded}`}
               simulation={simulation}
@@ -50,11 +52,9 @@ export function Documents({ simulation, viewAs, name, documents, loaded, onChang
               document={document.id}
               access={access}
             />
-          ))
-        ) : (
-          <p>Choose a document to see what {name} can do with it, and why.</p>
-        )}
-      </section>
+          ))}
+        </section>
+      )}
       {proposal && (
         <Confirm
           simulation={simulation}

@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
-import type { Check, Outcome } from './api';
+import type { Outcome, Step } from './api';
 import { describe, interpret } from './explain';
 
-const requirement = (name: string, outcome: Outcome): Check => ({ name, kind: 'REQUIREMENT', outcome });
-const grant = (name: string, outcome: Outcome): Check => ({ name, kind: 'GRANT', outcome });
+const requirement = (name: string, outcome: Outcome): Step => ({ name, kind: 'REQUIREMENT', outcome, missing: [] });
+const grant = (name: string, outcome: Outcome): Step => ({ name, kind: 'GRANT', outcome, missing: [] });
 
 test('a permitted request names what gave access', () => {
   const result = interpret('Sally', {
@@ -12,7 +12,7 @@ test('a permitted request names what gave access', () => {
   });
   expect(result.reason).toBe('Every required rule is met, and access comes from “Project”.');
   expect(result.required.map((c) => c.name)).toEqual(['Training']);
-  expect(result.notApplicable.map((c) => c.name)).toEqual(['Budgets']);
+  expect(result.grants.map((c) => c.name)).toEqual(['Project', 'Manager']);
 });
 
 test('a matching grant does not hide the rule that blocks it', () => {
@@ -47,6 +47,11 @@ test('an exception never makes a rule look met', () => {
   const { reason } = interpret('Sally', { decision: 'PERMIT', trace: [requirement('Training', 'PASSED'), waived, grant('Approved exception', 'PASSED')] });
   expect(reason).toBe('Access comes from “Approved exception”. The approved exception goes past “Budgets”.');
   expect(describe(waived).text).toBe('Not met, exception');
+});
+
+test('an administrator gets past a rule that stops anyone else', () => {
+  const { reason } = interpret('Bob', { decision: 'PERMIT', trace: [requirement('Training', 'UNKNOWN_CONDITION'), grant('Administrators can do everything', 'PASSED')] });
+  expect(reason).toBe('Administrators can do everything. “Training” is not met and would stop anyone else.');
 });
 
 test('a grant that does not match is neutral, not an error', () => {

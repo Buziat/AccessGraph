@@ -67,6 +67,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
      */
     public static final String VISITOR = "visitor";
     /** The roles that put someone in charge of a department or project. */
+    /** Shown wherever this is the reason. It is not a policy, so nobody can switch it off. */
+    static final String ADMINISTRATOR_RULE = "Administrators can do everything";
     private static final String MANAGER = "manager", LEAD = "lead";
 
     public enum ScopeType { COMPANY, DEPARTMENT, PROJECT }
@@ -271,8 +273,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     }
 
     /**
-     * Applies the policies, with one protected exception. An administrator can always administer the company,
-     * whatever the policies say, so no change can lock everyone out. That does not cover documents.
+     * Applies the policies, with one protected exception. An administrator can do everything, whatever the policies
+     * say. No change can lock everyone out, and no required rule keeps a document from an administrator.
      *
      * <p>An approved exception opens one document for one person. It lets them past the required rules it names.
      */
@@ -283,9 +285,9 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
             return new Result(mayDo ? Decision.PERMIT : Decision.DENY, List.of(new Check("The visitor can change everything", Kind.GRANT, mayDo ? Outcome.PASSED : Outcome.FAILED)));
         }
         var facts = facts(request);
-        boolean isProtected = ADMINISTRATIVE_ACTIONS.contains(request.action()) && isAdministrator(request.employee());
+        boolean isProtected = isAdministrator(request.employee());
         var trace = new ArrayList<Check>();
-        if (isProtected) trace.add(new Check("Protected administrator rule", Kind.GRANT, Outcome.PASSED));
+        if (isProtected) trace.add(new Check(ADMINISTRATOR_RULE, Kind.GRANT, Outcome.PASSED));
         if (isProtected && mode == Mode.STANDARD) return new Result(Decision.PERMIT, trace);
 
         var exception = request.action().equals("read") ? employees.get(request.employee()).exceptions().get(request.resource().orElseThrow()) : null;

@@ -14,7 +14,7 @@ Each request identifies an employee, an action, a resource and relevant context.
 
 ## 2. Apply mandatory requirements before grants
 
-Evaluate every relevant mandatory requirement. Report all failed requirements and distinguish them from missing information. An inapplicable rule has no effect. If missing information prevents deciding whether a mandatory restriction applies, treat it as indeterminate.
+Evaluate every relevant mandatory requirement. Report all failed requirements and distinguish them from missing information. An inapplicable rule has no effect. If missing information prevents deciding whether a mandatory restriction applies, treat it as indeterminate. An [explanation](../app/src/main/java/accessgraph/company/Explanation.java) names only the missing facts that left the result open.
 
 Grant access only when all mandatory checks pass or are inapplicable and at least one grant succeeds. An indeterminate grant cannot establish permission on its own. An independent valid grant can still succeed. If no grant succeeds, deny the request.
 
@@ -39,11 +39,17 @@ Keep the persona switcher separate from simulated permissions so a visitor can a
 
 Editing policies, assigning roles, editing the organization and inspecting other people's access are actions. Policies can grant them like any other action. Company settings count as internal, so a requirement such as training also applies to someone who holds a limited right.
 
-**Protected administrator rule (Step 14).** An employee with the administrator role for the whole company can always perform these actions. No policy or requirement can block that, so no change can lock everyone out. The explanation lists the protected rule first and still reports every requirement that failed.
+**Protected administrator rule (Step 14).** An employee with the administrator role for the whole company can always perform these actions, and since Step 32 any other. No policy or requirement can block that, so no change can lock everyone out. The explanation lists the protected rule first and still reports every requirement that failed.
 
 - **At least one administrator.** Removing the last one is refused. The check and the removal happen under one lock, so two administrators cannot both leave at the same moment.
 - **No route to administrator.** A policy can let someone assign roles or manage people. Only an administrator can add or remove an administrator.
-- **Documents are not included.** An administrator needs a grant to read or approve a document, like anyone else. An administrator could still change a policy to gain access, which the planned audit log should record.
+- **Documents are included since Step 32.** An administrator can see, read and approve every document. No required rule or limit applies, including training and restricted documents.
+
+| Should an administrator open every document? | Cost |
+| --- | --- |
+| Yes, the administrator can do everything (chosen) | One stolen or misused account exposes the whole company. Reading leaves no trace, because the history records only changes. |
+| No, only administer (Steps 14 to 31) | An administrator could change a policy to get in. That took an extra step and appeared in the history. |
+
 
 The accepted cost is an exception written in Java that policies cannot switch off. Whoever holds the role is trusted completely. The main alternative was to try each change on a copy and refuse it if nobody could edit policies afterwards. It needs no exception, but every change that affects access must run the check.
 
@@ -257,7 +263,7 @@ The accepted cost is work. Someone has to choose recorders for every fact and ke
 
 ## 16. The map shows every way to a document
 
-**Step 27 decision.** A map puts one person in the middle, with lines through what they hold to each document they can see. Pointing at a line says why it allows or refuses something. Selecting a box hides everything except the paths to it.
+**Step 27 decision.** A map puts one person in the middle, with lines through what they hold to each document they can see. Pointing at a line says why it allows or refuses something. Selecting a document hides everything except the paths to it. Selecting a department, project or role leaves only the person, that box and one sentence.
 
 | Alternative | Why it was not chosen |
 | --- | --- |

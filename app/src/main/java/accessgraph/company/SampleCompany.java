@@ -33,7 +33,7 @@ public final class SampleCompany {
                 "hardware-engineer", "Hardware Engineer", "sales-representative", "Sales Representative",
                 "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
-            // Bob's training record is missing. He can administer the company and still cannot read internal documents.
+            // Bob's training record is missing. That would stop anyone else, and nothing stops an administrator.
             Map.of("bob", new Employee("Bob", Set.of("operations"), Set.of(), List.of(
                     new RoleAssignment("administrator", ScopeType.COMPANY, Optional.empty())), Map.of()),
                 "sally", new Employee("Sally", Set.of("engineering"), Set.of("banana", "hermes"), List.of(

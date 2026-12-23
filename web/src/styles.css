@@ -112,7 +112,12 @@ main.message > * + * { margin-top: 0.75rem; }
 .detail { color: var(--quiet); font-size: 0.875rem; font-weight: normal; }
 .error { margin: 1rem 1.5rem; color: var(--bad); }
 
-dt { margin-top: 0.75rem; color: var(--quiet); font-size: 0.875rem; }
+dl > div { padding: 0.7rem 0; border-top: 1px solid var(--line); }
+dl > div:last-child { padding-bottom: 0; }
+dt { margin-bottom: 0.2rem; color: var(--accent); font-size: 0.8125rem; font-weight: 600; }
+dd { font-weight: 600; }
+dd + dd { margin-top: 0.35rem; }
+dd > span { display: block; font-size: 0.875rem; font-weight: 400; }
 .missing { color: var(--unknown); }
 
 .documents { display: grid; gap: 0.5rem; }
@@ -132,6 +137,7 @@ dt { margin-top: 0.75rem; color: var(--quiet); font-size: 0.875rem; }
 .document.locked .status { color: var(--text); background: var(--hover); }
 .document[aria-pressed='true'] { background: var(--raised); border-color: var(--accent); }
 
+article { position: relative; }
 article + article { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 /* The answer first, large enough to read from across the room. */
 article h3 { margin-bottom: 0.75rem; padding: 0.7rem 0.9rem; border-radius: 12px; font-size: 1.05rem; }
@@ -145,9 +151,24 @@ article.deny h3, .bad > :not(:nth-child(2)) { color: var(--bad); }
 .checks li { display: grid; grid-template-columns: 1.25rem 1fr auto; gap: 0.25rem; padding: 0.4rem 0; }
 .checks li + li { border-top: 1px solid var(--line); }
 .outcome { font-size: 0.875rem; }
-details { margin-top: 0.9rem; color: var(--quiet); font-size: 0.875rem; }
-summary { cursor: pointer; }
-details ul { padding: 0.25rem 0 0 1rem; }
+.hint button { padding: 0; font-size: 0.875rem; font-weight: inherit; color: inherit; background: none; border: none; border-radius: 4px; text-decoration: underline dotted; text-underline-offset: 0.25em; cursor: help; }
+.hint button:hover:not(:disabled) { background: none; }
+/* As wide as the decision, and right under the words so that the pointer can move into it. */
+.bubble {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  padding: 0.75rem 0.9rem;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 30%);
+  font-size: 0.875rem;
+  white-space: normal;
+}
+.bubble > * + * { margin-top: 0.5rem; }
 
 nav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 

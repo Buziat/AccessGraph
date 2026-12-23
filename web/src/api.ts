@@ -30,7 +30,9 @@ export type Profile = {
 };
 export type Outcome = 'PASSED' | 'FAILED' | 'UNKNOWN_TARGET' | 'UNKNOWN_CONDITION' | 'NOT_APPLICABLE' | 'SKIPPED' | 'WAIVED';
 export type Check = { name: string; kind: 'REQUIREMENT' | 'GRANT'; outcome: Outcome };
-export type Result = { decision: 'PERMIT' | 'DENY'; trace: Check[] };
+/** One policy in a decision, with what was missing if it could not be checked. */
+export type Step = Check & { missing: string[] };
+export type Result = { decision: 'PERMIT' | 'DENY'; trace: Step[] };
 
 /** Something a person holds that can lead to a document. */
 export type Connection = { id: string; type: 'DEPARTMENT' | 'PROJECT' | 'ROLE' | 'EXCEPTION'; name: string };

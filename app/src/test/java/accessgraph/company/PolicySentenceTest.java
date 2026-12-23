@@ -130,7 +130,8 @@ class PolicySentenceTest {
     void everySentenceMeansWhatItSays() {
         var company = company();
         var requests = new ArrayList<Request>();
-        for (var person : company.employees().keySet()) for (var document : company.resources().entrySet()) for (var action : Company.DOCUMENT_ACTIONS)
+        // No policy limits an administrator.
+        for (var person : company.employees().keySet()) if (!company.isAdministrator(person)) for (var document : company.resources().entrySet()) for (var action : Company.DOCUMENT_ACTIONS)
             Stream.concat(Stream.of(Optional.<String>empty()), document.getValue().projects().stream().map(Optional::of))
                     .forEach(project -> requests.add(new Request(person, action, Optional.of(document.getKey()), project, TODAY)));
         var open = new Rule("open", "Open", Kind.GRANT, true, new HasItems(new Literal(List.of(true))), new HasItems(new Literal(List.of(true))));

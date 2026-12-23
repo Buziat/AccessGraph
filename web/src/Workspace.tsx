@@ -122,29 +122,41 @@ export function Workspace({ simulation, employee, loaded, onChanged, onGone }: P
 }
 
 function ProfileCard({ profile }: { profile: Profile }) {
+  // One entry for each role, with every place it applies to.
+  const roles = new Map<string, string[]>();
+  for (const { role, scope } of profile.roles) roles.set(role, [...(roles.get(role) ?? []), scope ?? 'Whole company']);
   return (
     <section className="profile" aria-labelledby="profile">
       <h2 id="profile">About {profile.name}</h2>
       <dl>
-        <dt>Departments</dt>
-        <dd>{profile.departments.join(', ') || 'None'}</dd>
-        <dt>Projects</dt>
-        <dd>{profile.projects.join(', ') || 'None'}</dd>
-        <dt>Roles</dt>
-        {profile.roles.length === 0 && <dd>None</dd>}
-        {profile.roles.map((r) => (
-          <dd key={`${r.role} ${r.scope}`}>
-            {r.role} <span className="detail">{r.scope ? `of ${r.scope}` : 'across the company'}</span>
-          </dd>
+        <Names title="Departments" names={profile.departments} />
+        <Names title="Projects" names={profile.projects} />
+        <div>
+          <dt>Roles</dt>
+          {roles.size === 0 && <dd>None</dd>}
+          {[...roles].map(([role, places]) => (
+            <dd key={role}>
+              {role} <span>{places.join(', ')}</span>
+            </dd>
+          ))}
+        </div>
+        {profile.attributes.map((a) => (
+          <div key={a.label}>
+            <dt>{a.label}</dt>
+            <dd className={a.value === null ? 'missing' : undefined}>{format(a.value)}</dd>
+          </div>
         ))}
-        {profile.attributes.map((a) => [
-          <dt key={a.label}>{a.label}</dt>,
-          <dd key={`${a.label} value`} className={a.value === null ? 'missing' : undefined}>
-            {format(a.value)}
-          </dd>,
-        ])}
       </dl>
     </section>
+  );
+}
+
+function Names({ title, names }: { title: string; names: string[] }) {
+  return (
+    <div>
+      <dt>{title}</dt>
+      <dd>{names.join(', ') || 'None'}</dd>
+    </div>
   );
 }
 
