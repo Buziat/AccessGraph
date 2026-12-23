@@ -60,6 +60,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public static final List<String> SENSITIVITIES = List.of("public", "internal", "restricted");
     /** The role that the protected rule recognizes. It counts only when it applies to the whole company. */
     public static final String ADMINISTRATOR = "administrator";
+    /**
+     * Stands for the visitor, who controls the simulation from outside the company. Nobody inside it has this id. The
+     * visitor may make every change without approval, and has no documents because they do not work there.
+     */
+    public static final String VISITOR = "visitor";
     /** The roles that put someone in charge of a department or project. */
     private static final String MANAGER = "manager", LEAD = "lead";
 
@@ -201,6 +206,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         rules = List.copyOf(rules);
         pending = Set.copyOf(pending);
 
+        if (employees.containsKey(VISITOR)) throw new IllegalArgumentException("This id is reserved");
         for (var id : departments.keySet()) path(departments, id);
         for (var project : projects.values()) if (project.department().isPresent()) find(departments, project.department().get());
         for (var employee : employees.values()) {
@@ -269,6 +275,11 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
      * <p>An approved exception opens one document for one person. It lets them past the required rules it names.
      */
     public Result decide(Request request, Mode mode) {
+        if (request.employee().equals(VISITOR)) {
+            // No policy is asked. Seeing documents is part of managing them, and using one takes an employee.
+            boolean mayDo = ADMINISTRATIVE_ACTIONS.contains(request.action()) || request.action().equals(DISCOVER);
+            return new Result(mayDo ? Decision.PERMIT : Decision.DENY, List.of(new Check("The visitor can change everything", Kind.GRANT, mayDo ? Outcome.PASSED : Outcome.FAILED)));
+        }
         var facts = facts(request);
         boolean isProtected = ADMINISTRATIVE_ACTIONS.contains(request.action()) && isAdministrator(request.employee());
         var trace = new ArrayList<Check>();
@@ -571,8 +582,13 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return isAdministrator(actor) || approvers(ask, date).contains(actor);
     }
 
+    /** The name of whoever makes a change. */
+    public String nameOf(String actor) { return actor.equals(VISITOR) ? "Visitor" : find(employees, actor).name(); }
+
     /** The names of those whose answer it normally is, if this person would be answering instead of them. */
     public List<String> steppingInFor(String actor, Ask ask, LocalDate date) {
+        // The visitor stands above all of this and takes nobody's place.
+        if (actor.equals(VISITOR)) return List.of();
         var normal = approvers(ask, date);
         return normal.contains(actor) ? List.of() : normal.stream().map(id -> employees.get(id).name()).toList();
     }
@@ -606,7 +622,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     }
 
     public boolean isAdministrator(String employee) {
-        return find(employees, employee).roles().contains(new RoleAssignment(ADMINISTRATOR, ScopeType.COMPANY, Optional.empty()));
+        return employee.equals(VISITOR) || find(employees, employee).roles().contains(new RoleAssignment(ADMINISTRATOR, ScopeType.COMPANY, Optional.empty()));
     }
 
     public boolean hasAdministrator() { return employees.keySet().stream().anyMatch(this::isAdministrator); }

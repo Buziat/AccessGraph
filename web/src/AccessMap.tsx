@@ -46,7 +46,7 @@ export function AccessMap({ simulation, viewAs, loaded, people }: Props) {
   if (error) return <p className="error">{error}</p>;
   if (!data) return null;
   return (
-    <main className="map" aria-busy={data.employee !== employee}>
+    <div className="map" aria-busy={data.employee !== employee}>
       <section aria-labelledby="map">
         <h2 id="map">How {data.name} gets access</h2>
         <div className="filters">
@@ -86,7 +86,7 @@ export function AccessMap({ simulation, viewAs, loaded, people }: Props) {
         )}
       </section>
       {selected && <Details map={data} selected={selected} simulation={simulation} viewAs={viewAs} loaded={loaded} />}
-    </main>
+    </div>
   );
 }
 

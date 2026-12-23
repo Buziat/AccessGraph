@@ -251,18 +251,19 @@ async function send<T>(method: string, path: string, viewAs?: string, body?: unk
 }
 
 /** Returns to this browser's simulation, or starts a new one if there is none or the server no longer has it. */
-export async function openSimulation(): Promise<{ id: string; people: Person[] }> {
+export async function openSimulation(): Promise<string> {
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved) {
     try {
-      return { id: saved, people: await getPeople(saved) };
+      await getPeople(saved);
+      return saved;
     } catch (error) {
       if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 400)) throw error;
     }
   }
   const { simulation } = await send<{ simulation: string }>('POST', '');
   localStorage.setItem(STORAGE_KEY, simulation);
-  return { id: simulation, people: await getPeople(simulation) };
+  return simulation;
 }
 
 export const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);

@@ -2,7 +2,7 @@
 
 AccessGraph is a simulator for enterprise access management in development. A visitor selects an employee from a fictional company, sees what that employee can do, and explores why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. A [React page](web/src/App.tsx) opens with a [chart of the company](web/src/Start.tsx), shows each employee’s documents and explains every decision. An administrator can manage people and documents, define new facts about people and choose who records each one, move departments, assign roles, choose who else may give out which roles, [write policies by filling in a sentence](app/src/main/java/accessgraph/company/PolicySentence.java), and switch them on or off, and [previews](app/src/main/java/accessgraph/company/Preview.java) who gains or loses access before each change. Before a new policy applies, the administrator sees the sentence and the [logic the engine will run](app/src/main/java/accessgraph/company/PolicyText.java). Someone with limited rights gets only the screens and effects they are allowed to see. Joining a department or project, or receiving a role, waits for someone in charge. An employee can ask to read a locked document, and approval makes an exception for that person and that document only. A [map](web/src/AccessMap.tsx) shows every way a person reaches each document, and [the server works it out](app/src/main/java/accessgraph/company/AccessMap.java) by asking the engine. An administrator can review everyone’s access and a [history](app/src/main/java/accessgraph/company/History.java) of every change.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. A [React page](web/src/App.tsx) opens with the [employees where they work](web/src/Employees.tsx). Choosing one opens [their page](web/src/Workspace.tsx), with a menu of everything they can view and change, and an explanation for every decision. The top menu belongs to the visitor, who can also edit the company directly. An administrator can manage people and documents, define new facts about people and choose who records each one, move departments, assign roles, choose who else may give out which roles, [write policies by filling in a sentence](app/src/main/java/accessgraph/company/PolicySentence.java), and switch them on or off, and [previews](app/src/main/java/accessgraph/company/Preview.java) who gains or loses access before each change. Before a new policy applies, the administrator sees the sentence and the [logic the engine will run](app/src/main/java/accessgraph/company/PolicyText.java). Someone with limited rights gets only the screens and effects they are allowed to see. Joining a department or project, or receiving a role, waits for someone in charge. An employee can ask to read a locked document, and approval makes an exception for that person and that document only. A [map](web/src/AccessMap.tsx) shows every way a person reaches each document, and [the server works it out](app/src/main/java/accessgraph/company/AccessMap.java) by asking the engine. An administrator can review everyone’s access and a [history](app/src/main/java/accessgraph/company/History.java) of every change.
 
 ## Build and run
 
@@ -30,14 +30,14 @@ The engine folder is plain Java with no dependencies. The app folder holds the c
 
 ## API
 
-Start a simulation, then use its id in every other request. The `View-As` header names the employee the visitor is acting as.
+Start a simulation, then use its id in every other request. The `View-As` header names the employee the visitor is acting as, or `visitor` to edit the company from outside.
 
 | Request under `/api/simulations` | Purpose |
 | --- | --- |
 | `POST` with nothing after the address | Start a new simulation |
 | `POST /{id}/reset` | Restore the original company |
-| `GET /{id}/people` | List the choices for View As |
-| `GET /{id}/chart` | Show the departments, projects and people for the opening screen, without naming any document |
+| `GET /{id}/people` | List the employees |
+| `GET /{id}/chart` | Show the departments, projects and people for the first page, without naming any document |
 | `GET /{id}/profile` | Show what the company records about this person |
 | `GET /{id}/permissions` | List what this person can administer |
 | `GET /{id}/documents` | List the documents this person can see, and whether each action is allowed |
@@ -124,7 +124,7 @@ These names and rules are examples for a fictional dataset. The interface must w
 | Could | Preview hypothetical changes, version policies, reconstruct historical states, use policy templates, export reports, support multiple companies, and display interactive benchmarks. |
 | Out of initial scope | Temporary permissions, a user-facing company generator, sign-in, and a guided tour. |
 
-**View As** is an agreed part of the demonstration. It uses employee records and policies to determine the interface. The initial dataset and internal test-data scripts support repeatable demonstrations and measurements.
+**Seeing the company as one of its employees** is an agreed part of the demonstration. It uses employee records and policies to determine the interface. The initial dataset and internal test-data scripts support repeatable demonstrations and measurements.
 
 ## Project priorities
 

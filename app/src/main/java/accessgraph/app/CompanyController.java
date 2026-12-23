@@ -44,7 +44,8 @@ import accessgraph.company.Preview;
 
 /**
  * The web API. The View-As header names the employee the visitor is acting as. It is not a login.
- * Whoever knows a simulation's random id controls that simulation, and all of its data is fictional.
+ * Whoever knows a simulation's random id controls that simulation, and all of its data is fictional. The header can also
+ * name the visitor themselves, who may change everything.
  */
 @RestController
 @RequestMapping("/api/simulations")
@@ -321,6 +322,7 @@ public class CompanyController {
     @GetMapping("/{simulation}/documents")
     List<Document> documents(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
         var company = store.load(simulation);
+        works(company, actor, actor);
         var documents = new ArrayList<Document>();
         new TreeMap<>(company.resources()).forEach((id, resource) -> {
             if (!company.canSee(actor, id, LocalDate.now())) return;
@@ -336,6 +338,7 @@ public class CompanyController {
         var company = store.load(simulation);
         needs(question.employee(), "employee");
         needs(question.action(), "action");
+        works(company, question.employee(), actor);
         if (!question.employee().equals(actor)) CompanyService.require(company, actor, "inspect_access");
         // A hidden document gets the same answer as one that does not exist, or asking would reveal it.
         else if (question.resource() != null && !company.canSee(actor, question.resource(), LocalDate.now())
@@ -412,7 +415,7 @@ public class CompanyController {
                 role != null ? role.scope().orElse(null) : place != null ? place.id() : null, reading == null ? null : reading.document(),
                 reading == null ? List.of() : company.ruleNames(company.obstacles(reading, date), actor, date), company.describe(request), company.employees().get(request.requestedBy()).name(),
                 approvers.stream().map(id -> company.employees().get(id).name()).toList(), canApprove,
-                canApprove && !approvers.isEmpty() && !approvers.contains(actor), request.requestedBy().equals(actor));
+                canApprove && !company.steppingInFor(actor, request.ask(), date).isEmpty(), request.requestedBy().equals(actor));
     }
 
     /** Everyone's roles, rights and access. */
@@ -481,6 +484,11 @@ public class CompanyController {
         needs(values, field);
         for (var value : values) needs(value, field);
         return values;
+    }
+
+    /** The visitor is not an employee, so there is nothing to say about what they can open. Asking about others is checked first elsewhere. */
+    private static void works(Company company, String employee, String actor) {
+        if (employee.equals(actor) && !company.employees().containsKey(employee)) throw new IllegalArgumentException("Unknown id " + employee);
     }
 
     private static void needs(Object value, String field) {

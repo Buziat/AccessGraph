@@ -115,7 +115,7 @@ public class CompanyService {
         // Taking back a request is not answering it for someone else.
         var steppedInFor = request.filter(r -> !r.requestedBy().equals(actor) || change instanceof Change.Approve)
                 .map(r -> before.steppingInFor(actor, r.ask(), LocalDate.now())).orElse(List.of());
-        var event = new History.Source(actor, before.employees().get(actor).name(), askedBy,
+        var event = new History.Source(actor, before.nameOf(actor), askedBy,
                 askedBy.map(id -> before.employees().get(id).name()), steppedInFor);
         for (var entry : History.between(before, after, request.isPresent() && request.get().requestedBy().equals(actor)))
             store.addHistory(simulation, event, entry);

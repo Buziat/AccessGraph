@@ -7,84 +7,45 @@ import { Facts } from './Facts';
 import { Logic, Policies } from './Policies';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
-import type { Section } from './Start';
 
 export type Proposal = { title: string; change: Change };
+export type Section = 'Departments' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests';
 type Props = {
   simulation: string;
   viewAs: string;
-  loaded: number;
+  company: Company;
   permissions: string[];
-  section: Section | undefined;
-  onSection: (section: Section) => void;
+  section: Section;
   onChanged: () => void;
 };
 
-/** One of these permissions is enough to need the section. */
-const SECTIONS: [Section, string[]][] = [
-  ['People', ['edit_people', 'edit_attributes']],
-  ['Facts', ['define_facts']],
-  ['Roles', ['assign_roles']],
-  ['Departments', ['edit_organization']],
-  ['Documents', ['edit_documents']],
-  ['Policies', ['edit_policies']],
+/** What can be changed, in the order of the menu. One of the permissions is enough. Anyone who can change something can have requests. */
+export const SECTIONS: { section: Section; text: string; needs?: string[] }[] = [
+  { section: 'Requests', text: 'Requests' },
+  { section: 'Departments', text: 'Departments', needs: ['edit_organization'] },
+  { section: 'People', text: 'People', needs: ['edit_people', 'edit_attributes'] },
+  { section: 'Roles', text: 'Roles', needs: ['assign_roles'] },
+  { section: 'Documents', text: 'Manage documents', needs: ['edit_documents'] },
+  { section: 'Policies', text: 'Policies', needs: ['edit_policies'] },
+  { section: 'Facts', text: 'Facts about people', needs: ['define_facts'] },
 ];
 
-/** The number in loaded goes up after every change, which loads the company again. */
-export function Admin({ simulation, viewAs, loaded, permissions, section, onSection, onChanged }: Props) {
-  const [company, setCompany] = useState<Company>();
-  const [error, setError] = useState<string>();
+/** The controls for one part of the company. */
+export function Admin({ simulation, viewAs, company, permissions, section, onChanged }: Props) {
   const [proposal, setProposal] = useState<Proposal>();
-  // Opens on the requests if any are waiting. Answering the last one must not switch the section.
-  const [first, setFirst] = useState<Section>();
-
-  useEffect(() => {
-    let current = true;
-    api.getCompany(simulation, viewAs).then(
-      (c) => {
-        if (!current) return;
-        setCompany(c);
-        setFirst((f) => f ?? (c.requests.length > 0 ? 'Requests' : undefined));
-        setError(undefined);
-      },
-      (e: Error) => current && setError(e.message),
-    );
-    return () => {
-      current = false;
-    };
-  }, [simulation, viewAs, loaded]);
-
-  if (error) return <p className="error">{error}</p>;
-  if (!company) return null;
   const propose: Propose = (title, change) => setProposal({ title, change });
-  const sections: Section[] = ['Requests', ...SECTIONS.filter(([, any]) => any.some((p) => permissions.includes(p))).map(([s]) => s)];
-  const shown = section && sections.includes(section) ? section : (first ?? sections[1] ?? 'Requests');
   return (
-    <main className="admin">
-      <nav aria-label="Administration" className="sections">
-        {sections.map((s) => (
-          <button key={s} aria-pressed={s === shown} onClick={() => onSection(s)}>
-            {s}
-            {s === 'Requests' && company.requests.length > 0 && <span className="count">{company.requests.length}</span>}
-          </button>
-        ))}
-      </nav>
-      <div className="panel">
-        {shown === 'Requests' && <Requests requests={company.requests} propose={propose} />}
-        {shown === 'Requests' && company.exceptions.length > 0 && <Exceptions exceptions={company.exceptions} propose={propose} />}
-        {shown === 'Departments' && <Departments company={company} propose={propose} />}
-        {shown === 'People' && (
-          <People
-            company={company}
-            propose={propose}
-            canEdit={permissions.includes('edit_people')}
-          />
-        )}
-        {shown === 'Facts' && <Facts company={company} propose={propose} />}
-        {shown === 'Roles' && <Roles company={company} propose={propose} />}
-        {shown === 'Roles' && <Giving company={company} propose={propose} />}
-        {shown === 'Documents' && <Documents company={company} propose={propose} />}
-        {shown === 'Policies' && <Policies company={company} propose={propose} />}
+    <>
+      <div className="admin panel">
+        {section === 'Requests' && <Requests requests={company.requests} propose={propose} />}
+        {section === 'Requests' && company.exceptions.length > 0 && <Exceptions exceptions={company.exceptions} propose={propose} />}
+        {section === 'Departments' && <Departments company={company} propose={propose} />}
+        {section === 'People' && <People company={company} propose={propose} canEdit={permissions.includes('edit_people')} />}
+        {section === 'Facts' && <Facts company={company} propose={propose} />}
+        {section === 'Roles' && <Roles company={company} propose={propose} />}
+        {section === 'Roles' && <Giving company={company} propose={propose} />}
+        {section === 'Documents' && <Documents company={company} propose={propose} />}
+        {section === 'Policies' && <Policies company={company} propose={propose} />}
       </div>
       {proposal && (
         <Confirm
@@ -95,7 +56,7 @@ export function Admin({ simulation, viewAs, loaded, permissions, section, onSect
           onChanged={onChanged}
         />
       )}
-    </main>
+    </>
   );
 }
 

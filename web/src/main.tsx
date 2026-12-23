@@ -6,8 +6,7 @@ import './styles.css';
 const root = createRoot(document.getElementById('root')!);
 
 try {
-  const { id, people } = await openSimulation();
-  root.render(<App simulation={id} people={people} />);
+  root.render(<App simulation={await openSimulation()} />);
 } catch (error) {
   root.render(
     <main className="message">

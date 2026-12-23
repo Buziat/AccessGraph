@@ -50,7 +50,7 @@ export function Review({ simulation, viewAs, loaded, onChanged }: Props) {
   }
 
   return (
-    <main className="review">
+    <div className="review">
       <Everyone report={data.report} />
       <History events={data.history} onUndo={undo} />
       {proposal && (
@@ -62,7 +62,7 @@ export function Review({ simulation, viewAs, loaded, onChanged }: Props) {
           onChanged={onChanged}
         />
       )}
-    </main>
+    </div>
   );
 }
 

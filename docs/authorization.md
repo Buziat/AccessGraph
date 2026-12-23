@@ -275,6 +275,15 @@ The accepted cost is work and crowding. This is the largest screen, it has to ag
 
 **Explanations do not name hidden documents.** An explanation lists every policy, including those that do not apply, and a policy’s name can contain a document. Until this step, that could reveal a hidden document’s name. Such a policy is now left out of the explanation if it does not apply, and loses its name if it does. This recognizes policies whose logic names the document. A name that someone typed for an unrelated policy is not checked.
 
+## 17. The visitor stands outside the company
+
+**Step 29 decision.** The top menu belongs to the real person using the site. Everything below it on an employee’s page belongs to that employee. The visitor can also edit the company directly, whatever its employees may do.
+
+- **The visitor is not an employee.** No policy is asked about them, they appear in no list of people, and they have no documents. The reserved name `visitor` in the `View-As` header stands for them. It adds no access that they did not have, because whoever holds a simulation’s id could already act as its administrator.
+- **Nothing waits for approval.** Someone who joins a project or gets a role from the visitor has it at once.
+- **The change itself is the same.** It gets the same preview, needs the same confirmation and appears in the history under “Visitor”.
+- **The company still has to make sense.** It keeps at least one administrator, departments cannot form a circle, and the limits of the demo apply.
+
 ## Acceptance examples
 
 These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.

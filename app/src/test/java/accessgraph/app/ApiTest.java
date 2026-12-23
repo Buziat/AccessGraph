@@ -1074,6 +1074,53 @@ class ApiTest {
         expectChange(204, "maya", hidden.replace("forecast", "handbook"));
     }
 
+    /** Step 29. The visitor edits the company from outside, so nobody's limits apply and nothing waits for approval. */
+    @Test
+    void theVisitorCanChangeEverything() throws Exception {
+        assertEquals(Company.ADMINISTRATIVE_ACTIONS.size(), send("GET", simulation + "/permissions", "visitor", null).body().size());
+        var administration = send("GET", simulation + "/administration", "visitor", null).body();
+        assertEquals(8, administration.get("documents").size());
+        assertEquals(6, administration.get("assignableRoles").size());
+        for (var part : List.of("attributes", "policies", "documentNames")) assertTrue(!administration.get(part).isNull(), part);
+        for (var path : List.of("/access", "/history", "/map/sally")) expect(200, "GET", path, "visitor", null);
+
+        // Omar answers for Kiwi, so Maya would have to ask him.
+        var join = joins("hana", "[\"hardware\"]", "[\"kiwi\"]");
+        assertEquals(1, preview("maya", join).body().get("waiting").size());
+        assertEquals("[]", preview("visitor", join).body().get("waiting").toString());
+        expectChange(204, "visitor", join);
+        assertTrue(documents("hana").toString().contains("prototype[read"));
+        expectChange(204, "visitor", role("assign_role", "henry", "administrator", "company", null));
+        expectChange(204, "visitor", move("backend", "operations"));
+        expectChange(204, "visitor", document("forecast", "Forecast", "public"));
+        assertEquals("PERMIT", decision("visitor", "hana", "read", "forecast"));
+        assertTrue(history("").stream().allMatch(line -> line.contains(" / Visitor")), history("")::toString);
+
+        // Answering a request that is normally Omar's replaces nobody.
+        expectChange(204, "maya", joins("henry", "[\"sales\"]", "[\"hermes\",\"kiwi\"]"));
+        assertEquals(List.of("Maya joining Kiwi [\"Omar\"]*"), requests("visitor"));
+        expectChange(204, "visitor", answer("approve", "henry", null, "project", "kiwi"));
+        assertTrue(history("Kiwi").getFirst().endsWith(" / Visitor for Maya"), history("Kiwi")::toString);
+        expectChange(204, "sally", reading("request_access", null, "hermes-budget"));
+        assertEquals(List.of("Sally reading Hermes Budget []*"), requests("visitor"));
+        expectChange(204, "visitor", reading("approve", "sally", "hermes-budget"));
+        assertEquals("PERMIT", decision("sally", "sally", "read", "hermes-budget"));
+    }
+
+    /** The visitor does not work there, and the company still has to make sense afterwards. */
+    @Test
+    void theVisitorIsNotAnEmployee() throws Exception {
+        for (var path : List.of("/profile", "/documents", "/map/visitor")) expect(400, "GET", path, "visitor", null);
+        assertEquals("400", decision("visitor", "visitor", "read", "handbook"));
+        assertEquals("400", decision("visitor", "visitor", "discover", "nonsense"));
+        expectChange(400, "visitor", reading("request_access", null, "handbook"));
+        expectChange(409, "visitor", role("remove_role", "bob", "administrator", "company", null));
+        expectChange(400, "visitor", move("backend", "backend"));
+        expectChange(400, "visitor", role("assign_role", "nobody", "lead", "project", "kiwi"));
+        assertTrue(!send("GET", simulation + "/people", null, null).body().toString().toLowerCase().contains("visitor"));
+        expect(403, "GET", "/map/visitor", "sally", null);
+    }
+
     /** Step 27. An explanation lists the policies that do not apply, and a policy's name can contain a hidden document's. */
     @Test
     void explanationsDoNotNameHiddenDocuments() throws Exception {

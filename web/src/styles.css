@@ -23,16 +23,17 @@ h2 { font-size: 1.1rem; margin-bottom: 0.75rem; }
 h3 { font-size: 1rem; }
 h4 { font-size: 0.9rem; margin-top: 0.9rem; }
 
+/* The equal columns on both sides keep the menu in the middle of the page. */
 header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 0.75rem 1.5rem;
   padding: 0.75rem 1.5rem;
   background: var(--card);
   border-bottom: 1px solid var(--line);
 }
-header label { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+header nav { justify-content: center; }
 
 select, button, textarea, input:not([type='checkbox']) {
   font: inherit;
@@ -47,23 +48,19 @@ button:hover, select:hover { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 main {
-  display: grid;
-  grid-template-columns: 15rem minmax(16rem, 1fr) minmax(20rem, 1.4fr);
-  align-items: start;
-  gap: 1.25rem;
   max-width: 80rem;
   margin: 0 auto;
   padding: 1.25rem 1.5rem;
 }
 main[aria-busy='true'] { opacity: 0.6; }
-main > section, .panel > section {
+main > section, .panel > section, .content > div > section {
   min-width: 0;
   padding: 1rem;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-main.message { display: block; max-width: 36rem; }
+main.message { max-width: 36rem; }
 main.message > * + * { margin-top: 0.75rem; }
 
 .detail { color: var(--quiet); font-size: 0.875rem; font-weight: normal; }
@@ -101,10 +98,17 @@ details ul { padding: 0.25rem 0 0 1rem; }
 nav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 nav button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
-main.admin { grid-template-columns: 12rem minmax(0, 1fr); }
+main.workspace { display: grid; grid-template-columns: 15rem minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; gap: 1.25rem; }
+.workspace > .content { grid-area: 1 / 2 / 3 / 3; min-width: 0; }
+.workspace > .profile { grid-area: 2 / 1; }
+.menu h3 { margin: 0.75rem 0 0.25rem; font-size: 0.9rem; }
+.menu nav > p { padding: 0 0.75rem; }
+.menu > p { margin-bottom: 0.5rem; }
+h2 + button { margin-bottom: 0.75rem; }
+.columns { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(20rem, 1.4fr); align-items: start; gap: 1.25rem; }
 .sections { flex-flow: column; gap: 0.25rem; }
 .sections button { display: flex; justify-content: space-between; align-items: center; text-align: left; background: none; border-color: transparent; }
-.sections button[aria-pressed='true'] { background: var(--card); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
+.sections button[aria-pressed='true'] { background: var(--page); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
 .count { padding: 0 0.45rem; color: var(--card); background: var(--accent); border-radius: 1rem; font-size: 0.8rem; }
 .panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: start; gap: 1.25rem; }
 .panel > section:only-child { max-width: 40rem; }
@@ -123,14 +127,13 @@ main.admin { grid-template-columns: 12rem minmax(0, 1fr); }
 .rows .answers { display: flex; flex: none; gap: 0.4rem; }
 button:disabled { opacity: 0.5; cursor: default; }
 
-main.start { display: block; }
-main.start > * + * { margin-top: 1.5rem; }
-.intro { max-width: 46rem; padding-top: 1rem; }
-.intro h2 { margin-bottom: 0.5rem; font-size: clamp(1.5rem, 4vw, 2.1rem); line-height: 1.2; letter-spacing: -0.01em; }
+main.employees > * + * { margin-top: 1.25rem; }
+.intro { max-width: 52rem; margin: 0 auto; text-align: center; }
 .intro p + p { margin-top: 0.5rem; }
-.tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 1rem; }
-.tasks button { display: grid; align-content: start; gap: 0.25rem; width: 100%; height: 100%; padding: 1rem; text-align: left; border-radius: 10px; border-top: 3px solid var(--accent); }
-.question { font-size: 1.05rem; font-weight: 600; color: var(--accent); }
+main.about { max-width: 52rem; }
+.about h3 { margin: 1.25rem 0 0.25rem; }
+.about li { padding: 0.25rem 0; }
+.about ul + p { margin-top: 1rem; }
 .chart { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; margin-top: 1rem; }
 .box { flex: 1 1 11rem; min-width: 0; padding: 0.75rem; background: light-dark(rgb(31 95 153 / 5%), rgb(125 184 236 / 7%)); border: 1px solid var(--line); border-radius: 8px; }
 .inner .box { flex-basis: 8rem; }
@@ -140,8 +143,7 @@ main.start > * + * { margin-top: 1.5rem; }
 .people button { padding: 0.2rem 0.6rem; text-align: left; }
 .people .name { font-weight: 600; }
 
-main.review { display: block; }
-main.review > section { margin-bottom: 1.25rem; }
+.review > section + section, .map > section + section { margin-top: 1.25rem; }
 .review h3 { margin: 1rem 0 0.25rem; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; font-size: 0.875rem; }
@@ -152,8 +154,6 @@ td.closed { color: var(--quiet); }
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
 .filters label { display: flex; align-items: center; gap: 0.5rem; }
 
-main.map { display: block; }
-main.map > section + section { margin-top: 1.25rem; }
 .map .filters { margin-bottom: 0.5rem; }
 .drawing { position: relative; margin: 0.5rem 0; }
 .drawing svg { display: block; width: 100%; min-width: 52rem; max-width: 66.5rem; margin: 0 auto; }
@@ -224,8 +224,12 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .actions { display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.25rem; }
 /* Last, so that nothing above overrides the narrow layout. */
 @media (max-width: 60rem) {
-  main, main.admin { grid-template-columns: minmax(0, 1fr); }
+  header { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  main.workspace, .columns { grid-template-columns: minmax(0, 1fr); }
+  .workspace > .content, .workspace > .profile { grid-area: auto; }
+  .workspace > .profile { order: 1; }
   .sections { flex-flow: row wrap; }
+  .sections h3, .sections > p { flex-basis: 100%; }
   .sections button { gap: 0.4rem; }
 }
 button.primary { color: var(--card); background: var(--accent); border-color: var(--accent); }
