@@ -1,0 +1,12 @@
+# Describes the free public server to Render. The database address is a secret and is entered there, never here.
+services:
+  - type: web
+    name: accessgraph
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        sync: false

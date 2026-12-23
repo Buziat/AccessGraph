@@ -225,6 +225,7 @@ public class CompanyController {
     /** The choices for View As. Open to everyone, so a visitor can always switch back. */
     @GetMapping("/{simulation}/people")
     List<Person> people(@PathVariable UUID simulation) {
+        store.touch(simulation);
         return new TreeMap<>(store.load(simulation).employees()).entrySet().stream()
                 .map(e -> new Person(e.getKey(), e.getValue().name())).toList();
     }

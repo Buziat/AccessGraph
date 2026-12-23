@@ -71,6 +71,33 @@ public class CompanyStore {
         }
     }
 
+    /** Notes that someone opened this company. Once an hour is enough and saves writing on every request. */
+    @Transactional
+    public void touch(UUID simulation) {
+        db.sql("UPDATE simulations SET last_used_at = now() WHERE simulation_id = :s AND last_used_at < now() - interval '1 hour'")
+                .param("s", simulation).update();
+    }
+
+    /**
+     * Deletes companies nobody has opened for 30 days, and more if there are too many. One used in the last hour
+     * always stays, so a flood of new companies cannot delete one that somebody is using.
+     */
+    @Transactional
+    public void deleteUnused(int keep) {
+        db.sql("""
+                SELECT simulation_id FROM simulations WHERE last_used_at < now() - interval '30 days'
+                    OR last_used_at < now() - interval '1 hour'
+                        AND simulation_id IN (SELECT simulation_id FROM simulations ORDER BY last_used_at DESC OFFSET :keep)
+                ORDER BY simulation_id FOR UPDATE SKIP LOCKED
+                """).param("keep", keep).query(UUID.class).list().forEach(this::delete);
+    }
+
+    public int countSimulations() { return db.sql("SELECT count(*) FROM simulations").query(Integer.class).single(); }
+
+    public int countHistory(UUID simulation) {
+        return db.sql("SELECT count(*) FROM history WHERE simulation_id = :s").param("s", simulation).query(Integer.class).single();
+    }
+
     /**
      * Locks the simulation first, so two administrators cannot each make a move that is valid alone
      * and creates a cycle together. The second move waits, then sees the first.

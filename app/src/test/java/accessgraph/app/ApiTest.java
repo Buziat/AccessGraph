@@ -5,7 +5,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -20,7 +22,10 @@ import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import accessgraph.company.Company;
 import accessgraph.company.CompanyStore;
+import accessgraph.company.History;
+import accessgraph.company.SampleCompany;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -858,6 +863,39 @@ class ApiTest {
         assertTrue(again.get("effects").toString().contains("Hana"));
         assertEquals(204, confirm("bob", move, again.get("token").stringValue()).status());
         assertEquals("DENY", decision("bob", "sally", "approve", "api"));
+    }
+
+    /** A public server cannot let one visitor fill it up. */
+    @Test
+    void aVisitorCanOnlyAddSoMuch() throws Exception {
+        var sample = SampleCompany.create();
+        var documents = new HashMap<>(sample.resources());
+        for (int i = documents.size(); i < 60; i++) documents.put("extra-" + i, sample.resources().get("handbook"));
+        var id = UUID.randomUUID();
+        started.add(id);
+        store.create(id, new Company(sample.departments(), sample.projects(), sample.roles(), sample.attributes(), sample.employees(), documents, sample.rules()));
+        simulation = "/" + id;
+        var full = preview("bob", document(null, "One more", "public"));
+        assertEquals(409, full.status());
+        assertEquals("The demo allows at most 60 documents", full.body().get("message").stringValue());
+        expectChange(204, "bob", document("extra-9", "Renamed", "public"));
+        expectChange(204, "bob", "{\"type\":\"remove_document\",\"document\":\"extra-9\"}");
+        expectChange(204, "bob", document(null, "One more", "public"));
+
+        var entry = new History.Entry(History.Kind.OTHER, "Something", Optional.empty(), Optional.empty());
+        for (int i = 0; i < 1000; i++) store.addHistory(id, new History.Source("bob", "Bob", Optional.empty(), Optional.empty(), List.of()), entry);
+        expectChange(409, "bob", move("backend", "sales"));
+        expect(204, "POST", "/reset", null, null);
+        expectChange(204, "bob", move("backend", "sales"));
+        assertEquals(400, preview("bob", document(null, "x".repeat(60_000), "public")).status());
+    }
+
+    @Test
+    void thePageIsProtected() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + environment.getProperty("local.server.port") + "/")).build();
+        var headers = http.send(request, HttpResponse.BodyHandlers.discarding()).headers();
+        assertTrue(headers.firstValue("Content-Security-Policy").orElse("").contains("frame-ancestors 'none'"));
+        assertEquals("nosniff", headers.firstValue("X-Content-Type-Options").orElse(""));
     }
 
     @Test

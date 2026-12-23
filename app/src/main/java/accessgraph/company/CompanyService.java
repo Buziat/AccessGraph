@@ -31,11 +31,17 @@ public class CompanyService {
         public Result result() { return result; }
     }
 
+    /** Limits for a public demonstration on a small free server. A visitor who explores by hand will not reach them. */
+    static final int MAX_SIMULATIONS = 500, MAX_PEOPLE = 40, MAX_DOCUMENTS = 60, MAX_POLICIES = 60, MAX_HISTORY = 1000;
+
     private final CompanyStore store;
 
     CompanyService(CompanyStore store) { this.store = store; }
 
+    @Transactional
     public UUID start() {
+        store.deleteUnused(MAX_SIMULATIONS - 1);
+        if (store.countSimulations() >= MAX_SIMULATIONS) throw new IllegalStateException("Too many people are trying the demo right now. Try again in an hour");
         var simulation = UUID.randomUUID();
         store.create(simulation, SampleCompany.create());
         return simulation;
@@ -64,6 +70,8 @@ public class CompanyService {
         var company = store.load(simulation);
         if (!check(company, actor, change).token().equals(token))
             throw new IllegalStateException("The effects are no longer the ones you were shown. Preview the change again");
+        if (store.countHistory(simulation) >= MAX_HISTORY)
+            throw new IllegalStateException("This company has reached the demo's limit of " + MAX_HISTORY + " changes. Reset it to continue");
         var after = change.applyTo(company, new Change.Context(actor, LocalDate.now(), newId()));
         switch (change) {
             case Change.MoveDepartment move -> store.moveDepartment(simulation, move.department(), move.parent());
@@ -141,8 +149,15 @@ public class CompanyService {
         if (concernsAdministrator && !company.isAdministrator(actor))
             throw new IllegalStateException("Only an administrator can add or remove an administrator");
         var after = change.applyTo(company, new Change.Context(actor, today, Change.NEW));
+        limit("people", MAX_PEOPLE, company.employees().size(), after.employees().size());
+        limit("documents", MAX_DOCUMENTS, company.resources().size(), after.resources().size());
+        limit("policies", MAX_POLICIES, company.rules().size(), after.rules().size());
         if (!after.hasAdministrator()) throw new IllegalStateException("The company needs at least one administrator");
         return Preview.of(change, company, after, actor, today);
+    }
+
+    private static void limit(String what, int most, int before, int after) {
+        if (after > most && after > before) throw new IllegalStateException("The demo allows at most " + most + " " + what);
     }
 
     /** Throws unless a policy or the protected administrator rule allows the action. */

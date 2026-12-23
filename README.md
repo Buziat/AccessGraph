@@ -88,7 +88,13 @@ The authorization engine is a plain Java module. The application gathers the cur
 
 Develop locally at no hosting cost. The React frontend uses TypeScript to display the simulated company and send requests to the Java backend. Java code evaluates policies, enforces simulated actions and manages the data. The browser application and backend can be deployed together as one service.
 
-Run PostgreSQL and performance benchmarks locally. For a future public demo, target $0 in recurring costs with a small fictional dataset, free managed hosting and a provider-supplied address. Prefer plans that pause at usage limits. Leave provider selection and any paid upgrade for a separate decision.
+Run PostgreSQL and performance benchmarks locally. The public demo must cost $0. The plan is Render for the application and Neon for the database. In December 2026 both had a free plan that needs no payment card and pauses at its limits instead of charging. It is not online yet.
+
+- **[render.yaml](render.yaml)** describes the server. Render builds the [Dockerfile](Dockerfile) after every push.
+- **The database address is one secret**, `DATABASE_URL`, entered at Render and never stored here. The connection is always encrypted and the server's certificate is always checked.
+- **The free server sleeps after 15 minutes without visitors.** It has a tenth of a processor, so waking it is slow. Unpacking the application, recording the classes it loads and using the simple compiler cut the processor time to start from 17.2 to 3.6 seconds on the development computer.
+- **One visitor cannot fill it up.** A company can hold 40 people, 60 documents, 60 policies and 1,000 changes, and a request can hold 50,000 characters. The server keeps at most 500 companies and deletes any that nobody opened for 30 days.
+- **The page loads only its own files** and cannot be shown inside another site.
 
 Each visitor gets an independent, temporary simulation initialized from the same fictional company. Switching personas keeps that visitor’s changes. Reset Demo restores the original company for that visitor alone. A visitor can also start fresh when the simulation expires.
 

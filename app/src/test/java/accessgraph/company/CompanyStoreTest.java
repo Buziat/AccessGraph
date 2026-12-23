@@ -274,6 +274,29 @@ class CompanyStoreTest {
         assertThrows(DataIntegrityViolationException.class, () -> db.sql(sql).param("s", first).update());
     }
 
+    private void lastUsed(UUID simulation, String ago) {
+        db.sql("UPDATE simulations SET last_used_at = now() - CAST(:ago AS interval) WHERE simulation_id = :s").param("ago", ago).param("s", simulation).update();
+    }
+
+    private boolean exists(UUID simulation) {
+        return db.sql("SELECT count(*) FROM simulations WHERE simulation_id = :s").param("s", simulation).query(Integer.class).single() == 1;
+    }
+
+    /** Runs beside other tests, whose companies are all in use and must survive. */
+    @Test
+    void unusedCompaniesAreDeleted() {
+        lastUsed(first, "31 days");
+        lastUsed(second, "29 days");
+        store.deleteUnused(100_000);
+        assertEquals(List.of(false, true), List.of(exists(first), exists(second)));
+        store.touch(second);
+        store.deleteUnused(0);
+        assertEquals(true, exists(second));
+        lastUsed(second, "2 hours");
+        store.deleteUnused(0);
+        assertEquals(false, exists(second));
+    }
+
     /** These bypass Java on purpose. The database must protect itself. */
     @Test
     void databaseRejectsInvalidRows() {

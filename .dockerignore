@@ -1,0 +1,10 @@
+# Only what the build needs. The password file and the repository history must never enter an image.
+*
+!pom.xml
+!engine
+!app
+!web
+**/target
+**/node_modules
+**/dist
+**/local.properties
