@@ -90,8 +90,47 @@ class CompanyTest {
         rejects(() -> company.decide(request("sally", "approve", "hermes-plan", "banana"), Mode.STANDARD));
     }
 
+    /** Step 15, with the example it was decided on. Sally works in Backend and contributes to Banana. */
+    @Test
+    void visibility() {
+        var sally = new Employee("Sally", Set.of("backend"), Set.of("banana"),
+                List.of(new RoleAssignment("contributor", ScopeType.PROJECT, Optional.of("banana"))), Map.of("training_completed", true));
+        var resources = new HashMap<>(company.resources());
+        resources.put("banana-budget", new Resource("Banana Budget", "budget", "internal", OwnerType.PROJECT, "banana", Set.of("banana")));
+        resources.put("kiwi-plan", new Resource("Kiwi Plan", "plan", "internal", OwnerType.PROJECT, "kiwi", Set.of("kiwi")));
+        resources.put("hardware-notes", new Resource("Hardware Notes", "manual", "internal", OwnerType.DEPARTMENT, "hardware", Set.of()));
+        var example = with(new Company(company.departments(), company.projects(), company.roles(), company.attributes(),
+                company.employees(), resources, company.rules()), "sally", sally);
+
+        // Outside Backend, including the sibling department Hardware.
+        for (var hidden : List.of("forecast", "hermes-plan", "hermes-budget", "hardware-notes"))
+            assertEquals("hidden", visibility(example, "sally", hidden), hidden);
+        // Other Backend projects, and the part of Banana that is for leads.
+        for (var locked : List.of("kiwi-plan", "prototype", "banana-budget"))
+            assertEquals("locked", visibility(example, "sally", locked), locked);
+        // Backend is part of Engineering, so the Engineering Manual is hers to read.
+        for (var open : List.of("api", "banana-plan", "handbook", "manual"))
+            assertEquals("open", visibility(example, "sally", open), open);
+
+        // Backend's projects move with it. Hana in Hardware sees them only once Backend is hers.
+        assertEquals("hidden", visibility(example, "hana", "kiwi-plan"));
+        assertEquals("locked", visibility(example.moveDepartment("hardware", Optional.of("backend")), "hana", "kiwi-plan"));
+        // Whoever can use a document can see it, even when no policy mentions discovering.
+        var withoutDiscover = new Company(example.departments(), example.projects(), example.roles(), example.attributes(),
+                example.employees(), resources, example.rules().stream().filter(r -> !r.id().endsWith("discover")).toList());
+        assertEquals("open", visibility(withoutDiscover, "sally", "api"));
+        assertEquals("hidden", visibility(withoutDiscover, "sally", "kiwi-plan"));
+    }
+
+    private static String visibility(Company company, String employee, String resource) {
+        if (!company.canSee(employee, resource, SampleCompany.TODAY)) return "hidden";
+        return company.allowed(employee, "read", resource, SampleCompany.TODAY).isPresent() ? "open" : "locked";
+    }
+
     @Test
     void invalidData() {
+        rejects(() -> new Company(company.departments(), Map.of("x", new Project("X", Optional.of("missing"))), company.roles(),
+                company.attributes(), Map.of(), Map.of(), company.rules()));
         rejects(() -> company.moveDepartment("engineering", Optional.of("backend")));
         rejects(() -> company.moveDepartment("backend", Optional.of("backend")));
         rejects(() -> company.moveDepartment("backend", Optional.of("missing")));

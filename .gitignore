@@ -1,4 +1,6 @@
 /build/
 target/
+node_modules/
+/web/dist/
 *.class
 local.properties

@@ -256,9 +256,12 @@ class CompanyStoreTest {
         // The same company-wide role twice. Without NULLS NOT DISTINCT, PostgreSQL would allow this.
         databaseRejects("INSERT INTO role_assignments (simulation_id, user_id, role_id) VALUES (:s, 'sally', 'software-engineer')");
 
+        databaseRejects("UPDATE projects SET department_id = 'missing' WHERE simulation_id = :s");
+
         // A department that exists only in the second simulation.
         db.sql("INSERT INTO departments (simulation_id, department_id, name) VALUES (:s, 'legal', 'Legal')")
                 .param("s", second).update();
         databaseRejects("INSERT INTO user_departments VALUES (:s, 'sally', 'legal')");
+        databaseRejects("UPDATE projects SET department_id = 'legal' WHERE simulation_id = :s");
     }
 }

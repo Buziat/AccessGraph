@@ -26,7 +26,9 @@ public final class SampleCompany {
                 "hardware", new Department("Hardware", Optional.of("engineering")),
                 "operations", new Department("Operations", Optional.empty()),
                 "sales", new Department("Sales", Optional.empty())),
-            Map.of("banana", "Banana", "hermes", "Hermes", "kiwi", "Kiwi"),
+            Map.of("banana", new Project("Banana", Optional.of("backend")),
+                "kiwi", new Project("Kiwi", Optional.of("backend")),
+                "hermes", new Project("Hermes", Optional.of("sales"))),
             Map.of("administrator", "Administrator", "software-engineer", "Software Engineer",
                 "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
@@ -47,19 +49,33 @@ public final class SampleCompany {
                 "api", new Resource("API Design", "design", "internal", OwnerType.DEPARTMENT, "backend", Set.of()),
                 "prototype", new Resource("Kiwi Prototype", "design", "restricted", OwnerType.DEPARTMENT, "backend", Set.of("kiwi")),
                 "banana-plan", new Resource("Banana Plan", "plan", "internal", OwnerType.PROJECT, "banana", Set.of("banana")),
-                "hermes-plan", new Resource("Hermes Plan", "plan", "internal", OwnerType.PROJECT, "hermes", Set.of("hermes"))),
+                "hermes-plan", new Resource("Hermes Plan", "plan", "internal", OwnerType.PROJECT, "hermes", Set.of("hermes")),
+                "hermes-budget", new Resource("Hermes Budget", "budget", "internal", OwnerType.PROJECT, "hermes", Set.of("hermes")),
+                "forecast", new Resource("Sales Forecast", "report", "internal", OwnerType.DEPARTMENT, "sales", Set.of())),
             defaultRules());
     }
 
     public static List<Rule> defaultRules() {
         var sharesProject = new AnyItem(new Attribute("user.projects"),
                 new Compare(new Item(), IN, new Attribute("resource.projects")));
+        // Requirements limit using a document, not seeing it. Someone who lacks training sees what it would unlock.
+        var isUse = new Not(action(Company.DISCOVER));
         return List.of(
-            new Rule("training", "Training completed", Kind.REQUIREMENT, true, new Not(sensitivity("public")),
+            new Rule("training", "Training completed", Kind.REQUIREMENT, true, new And(List.of(isUse, new Not(sensitivity("public")))),
                 new Compare(new Attribute("user.custom.training_completed"), EQUAL, new Literal(true))),
             // Handles the exception to managers seeing everything below them.
             new Rule("restricted", "Restricted documents need project membership", Kind.REQUIREMENT, true,
-                sensitivity("restricted"), sharesProject),
+                new And(List.of(isUse, sensitivity("restricted"))), sharesProject),
+            new Rule("budget", "Only project leads use budgets", Kind.REQUIREMENT, true,
+                new And(List.of(isUse, new Compare(new Attribute("resource.type"), EQUAL, new Literal("budget")))),
+                role("lead", "project", IN, new Attribute("resource.projects"))),
+
+            // Step 15. Everything else stays hidden. Hide or reveal one document with a policy that names resource.id.
+            new Rule("project-discover", "Project members see its documents", Kind.GRANT, true, action(Company.DISCOVER), sharesProject),
+            new Rule("department-discover", "Department members see its documents", Kind.GRANT, true, action(Company.DISCOVER),
+                new AnyItem(new Attribute("user.departments"), new Compare(new Item(), IN, new Attribute("resource.departments")))),
+            new Rule("manager-discover", "Managers see documents in departments below them", Kind.GRANT, true, action(Company.DISCOVER),
+                role("manager", "department", IN, new Attribute("resource.department_paths"))),
 
             new Rule("public-read", "Everyone reads public documents", Kind.GRANT, true, action("read"), sensitivity("public")),
             // Checks the owner itself. Comparing both full paths would match siblings through a shared parent.

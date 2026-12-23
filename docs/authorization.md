@@ -51,9 +51,29 @@ Every change checks permission after locking the simulation and keeps the lock u
 
 View As is not a login. Whoever has a simulation's random id controls that simulation. This is acceptable only because all of the data is fictional.
 
+## 6. Decide what stays hidden
+
+**Step 15 decision.** A document someone cannot open is either locked or hidden. Locked shows its name and the reason. Hidden gives no sign that it exists. Seeing a document is an action called `discover`, decided by the same engine and by policies that an administrator can edit.
+
+| Document | Default |
+| --- | --- |
+| Belongs to one of the person's departments, or to a project that such a department runs | Visible |
+| Belongs to one of the person's projects | Visible |
+| Belongs to a department below one the person manages, or to a project run there | Visible |
+| Anything else | Hidden, unless the person can use it |
+
+To make an exception for one document, add a requirement that hides it or a grant that reveals it. Both can name `resource.id`.
+
+- **Use implies sight.** Anyone who can read or approve a document can see it, even if no policy mentions discovering it.
+- **Default requirements limit use, not sight.** Someone whose training record is missing sees locked documents and the reason.
+- **Hidden documents are not mentioned.** The document list leaves them out without a count. A question about one gets the same answer as a question about a document that does not exist. Someone who may inspect access gets the real answer.
+- **Membership still reaches up.** Someone in Backend sees Engineering's documents. They do not see those of Hardware, a sibling.
+
+The accepted cost is that a name can reveal a secret. A sensitive document is visible to its whole department until someone adds an exception, and forgetting to do so causes no error. In the other direction, a person cannot ask for access to a document they do not know exists, so someone else has to offer it.
+
 ## Acceptance examples
 
-These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface remains to be built. Use the same input and policy snapshot in both modes.
+These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, and its administration screens remain to be built. Use the same input and policy snapshot in both modes.
 
 | Scenario | Expected outcome |
 | --- | --- |

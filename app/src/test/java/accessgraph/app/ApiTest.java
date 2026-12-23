@@ -80,8 +80,12 @@ class ApiTest {
 
     private List<String> documents(String viewAs) throws Exception {
         var found = new ArrayList<String>();
-        for (var document : send("GET", simulation + "/documents", viewAs, null).body())
-            found.add(document.get("id").stringValue() + document.get("actions"));
+        for (var document : send("GET", simulation + "/documents", viewAs, null).body()) {
+            var allowed = new ArrayList<String>();
+            for (var access : document.get("access"))
+                if (access.get("allowed").booleanValue()) allowed.add(access.get("action").stringValue());
+            found.add(document.get("id").stringValue() + allowed);
+        }
         return found;
     }
 
@@ -90,12 +94,63 @@ class ApiTest {
         assertEquals("[\"assign_roles\",\"edit_organization\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
         assertEquals("[]", send("GET", simulation + "/permissions", "sally", null).body().toString());
-        assertEquals(List.of("handbook[\"read\"]"), documents("henry"));
-        assertEquals(List.of("api[\"approve\",\"read\"]", "banana-plan[\"approve\",\"read\"]", "handbook[\"read\"]",
-                "hermes-plan[\"read\"]", "manual[\"approve\",\"read\"]"), documents("sally"));
+        // Empty brackets mean the document is visible and locked. The forecast is missing, not locked.
+        assertEquals(List.of("api[read, approve]", "banana-plan[read, approve]", "handbook[read]", "hermes-budget[]",
+                "hermes-plan[read]", "manual[read, approve]", "prototype[]"), documents("sally"));
+        assertEquals(List.of("api[read, approve]", "banana-plan[]", "handbook[read]", "manual[read]",
+                "prototype[read, approve]"), documents("omar"));
+        assertEquals(List.of("forecast[]", "handbook[read]", "hermes-budget[]", "hermes-plan[]"), documents("henry"));
         // Administering the company does not include reading its documents.
-        assertEquals(List.of("handbook[\"read\"]"), documents("bob"));
+        assertEquals(List.of("handbook[read]"), documents("bob"));
         assertEquals(5, send("GET", simulation + "/people", null, null).body().size());
+    }
+
+    /** Asking about a hidden document must not reveal that it exists. */
+    @Test
+    void hiddenLooksTheSameAsMissing() throws Exception {
+        for (var action : List.of("read", "approve", "discover", "edit_policies", "destroy")) {
+            for (var project : List.of("", ",\"project\":\"hermes\"", ",\"project\":\"nothing\"")) {
+                var question = "{\"employee\":\"sally\",\"action\":\"" + action + "\",\"resource\":\"ID\"" + project + "}";
+                var hidden = send("POST", simulation + "/decisions", "sally", question.replace("ID", "forecast"));
+                var missing = send("POST", simulation + "/decisions", "sally", question.replace("ID", "nonsense"));
+                assertEquals(400, hidden.status());
+                assertEquals(missing.status(), hidden.status());
+                assertEquals(missing.body().toString().replace("nonsense", "forecast"), hidden.body().toString());
+            }
+        }
+        // Someone who may inspect access gets the real answer.
+        assertEquals("DENY", decision("bob", "sally", "discover", "forecast"));
+        assertEquals("DENY", decision("bob", "bob", "read", "forecast"));
+    }
+
+    /** "Unless specifically changed." One policy hides a document and another reveals one. */
+    @Test
+    void policiesHideAndRevealSingleDocuments() throws Exception {
+        var forDocument = """
+                {"name": "Exception", "kind": "KIND", "enabled": true,
+                 "applies": {"type": "and", "conditions": [
+                   {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "discover"}},
+                   {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "equal", "right": {"value": "DOCUMENT"}}]},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "USER"}}}""";
+        expect(204, "PUT", "/policies/hide", "bob",
+                forDocument.replace("KIND", "requirement").replace("DOCUMENT", "hermes-budget").replace("USER", "henry"));
+        expect(204, "PUT", "/policies/reveal", "bob",
+                forDocument.replace("KIND", "grant").replace("DOCUMENT", "forecast").replace("USER", "sally"));
+        assertEquals(List.of("api[read, approve]", "banana-plan[read, approve]", "forecast[]", "handbook[read]",
+                "hermes-plan[read]", "manual[read, approve]", "prototype[]"), documents("sally"));
+        assertEquals("400", decision("sally", "sally", "read", "hermes-budget"));
+        assertEquals("DENY", decision("sally", "sally", "read", "forecast"));
+        assertTrue(documents("henry").contains("hermes-budget[]"));
+    }
+
+    @Test
+    void profileShowsWhatIsMissing() throws Exception {
+        var henry = send("GET", simulation + "/profile", "henry", null).body();
+        assertEquals("[{\"label\":\"Training completed\",\"value\":null}]", henry.get("attributes").toString());
+        assertEquals("[\"Hermes\"]", henry.get("projects").toString());
+        var bob = send("GET", simulation + "/profile", "bob", null).body();
+        assertEquals("[{\"role\":\"Administrator\",\"scope\":null}]", bob.get("roles").toString());
+        expect(400, "GET", "/profile", "nobody", null);
     }
 
     @Test
@@ -113,7 +168,9 @@ class ApiTest {
         assertEquals("PERMIT", decision("sally", "sally", "approve", "api"));
         expect(403, "PUT", "/departments/backend/parent", "sally", "{\"parent\":\"operations\"}");
         expect(204, "PUT", "/departments/backend/parent", "bob", "{\"parent\":\"operations\"}");
-        assertEquals("DENY", decision("sally", "sally", "approve", "api"));
+        // The move takes the document out of her sight, so she cannot even ask about it. Bob can.
+        assertEquals("400", decision("sally", "sally", "approve", "api"));
+        assertEquals("DENY", decision("bob", "sally", "approve", "api"));
         expect(400, "PUT", "/departments/operations/parent", "bob", "{\"parent\":\"backend\"}");
 
         var changed = simulation;

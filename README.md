@@ -1,12 +1,12 @@
 # AccessGraph
 
-AccessGraph is a simulator for enterprise access management in development. A visitor will select an employee from a fictional company, see what that employee can do, and explore why individual requests succeed or fail.
+AccessGraph is a simulator for enterprise access management in development. A visitor selects an employee from a fictional company, sees what that employee can do, and explores why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. The React application remains to be built.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are stored as JSON and checked on every save, so changing one needs no Java. A [web API](app/src/main/java/accessgraph/app/CompanyController.java) serves decisions and administrative changes. A [React page](web/src/App.tsx) shows each employee’s documents and explains every decision. Screens for administrators remain to be built.
 
 ## Build and run
 
-You need JDK 21 and PostgreSQL 15 or later. Create a role named accessgraph that owns two databases, accessgraph and accessgraph_test. Put its password in `local.properties` in this folder. Git ignores that file.
+You need JDK 21, Node.js 22 or later and PostgreSQL 15 or later. Create a role named accessgraph that owns two databases, accessgraph and accessgraph_test. Put its password in `local.properties` in this folder. Git ignores that file.
 
 ```properties
 spring.datasource.password=your-password
@@ -15,13 +15,18 @@ spring.datasource.password=your-password
 Then run the following from this folder. On macOS or Linux, use `./mvnw`.
 
 ```powershell
+cd web
+npm ci
+npm test
+npm run build
+cd ..
 .\mvnw.cmd verify
 java -jar app/target/app-0.1.0.jar
 ```
 
-The first command builds everything and runs all tests. The second creates the tables on first use and serves the API on http://localhost:8080. It accepts connections from the same computer only.
+The web commands build the page, which Maven then packs into the application. Maven also builds and tests the Java code. The last command creates the tables on first use and serves the page and the API on http://localhost:8080. It accepts connections from the same computer only.
 
-The engine folder is plain Java with no dependencies. The app folder holds the company model, database access and Spring Boot application.
+The engine folder is plain Java with no dependencies. The app folder holds the company model, database access and Spring Boot application. The web folder holds the React and TypeScript page. To work on the page, keep the application running and use `npm run dev` in the web folder.
 
 ## API
 
@@ -32,15 +37,16 @@ Start a simulation, then use its id in every other request. The `View-As` header
 | `POST` with nothing after the address | Start a new simulation |
 | `POST /{id}/reset` | Restore the original company |
 | `GET /{id}/people` | List the choices for View As |
+| `GET /{id}/profile` | Show what the company records about this person |
 | `GET /{id}/permissions` | List what this person can administer |
-| `GET /{id}/documents` | List the documents this person can use, with the allowed actions |
+| `GET /{id}/documents` | List the documents this person can see, and whether each action is allowed |
 | `POST /{id}/decisions` | Explain one decision |
 | `GET /{id}/company` | Show the whole company to someone who may inspect access |
 | `PUT /{id}/policies/{policy}` | Create or replace a policy |
 | `PUT /{id}/departments/{department}/parent` | Move a department |
 | `POST` or `DELETE /{id}/people/{person}/roles` | Assign or remove a role |
 
-A refused change returns 403 with the full explanation. An invalid one returns 400 with the location of the mistake.
+A refused change returns 403 with the full explanation. An invalid one returns 400 with the location of the mistake. A question about a hidden document gets the same answer as one about a document that does not exist.
 
 ## First prototype
 
@@ -62,6 +68,8 @@ The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cove
 The [policy tests](app/src/test/java/accessgraph/company/PolicyTest.java) cover the JSON format and the mistakes that saving rejects.
 
 The [API tests](app/src/test/java/accessgraph/app/ApiTest.java) send real requests to a running server. They cover lockout, privilege escalation and simultaneous changes.
+
+The [page tests](web/src/explain.test.ts) check how a decision is put into words.
 
 The [store tests](app/src/test/java/accessgraph/company/CompanyStoreTest.java) run against PostgreSQL. They check that a loaded company equals the saved one, that simulations stay separate and that the database rejects invalid rows written without Java. Two of them use competing connections, described in the [data model](docs/data-model.md).
 

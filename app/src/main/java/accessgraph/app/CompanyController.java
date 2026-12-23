@@ -43,12 +43,20 @@ public class CompanyController {
 
     public record Started(UUID simulation) {}
     public record Person(String id, String name) {}
-    public record Document(String id, String name, String type, String sensitivity, List<String> actions) {}
+    /** The project is the one to act for, or null. A refused action names one so that its explanation is specific. */
+    public record Access(String action, boolean allowed, String project) {}
+    public record Document(String id, String name, String type, String sensitivity, List<Access> access) {}
+    /** The scope is null for a role that covers the whole company. */
+    public record RoleView(String role, String scope) {}
+    /** The value is null when it was never recorded, which differs from false. */
+    public record AttributeView(String label, Object value) {}
+    public record Profile(String name, List<String> departments, List<String> projects, List<RoleView> roles,
+                          List<AttributeView> attributes) {}
     public record Question(String employee, String action, String resource, String project, Mode mode) {}
     public record PolicyBody(String name, Kind kind, Boolean enabled, JsonNode applies, JsonNode condition) {}
     public record PolicyView(String id, String name, Kind kind, boolean enabled, Object applies, Object condition) {}
     public record ParentBody(String parent) {}
-    public record CompanyView(Map<String, Department> departments, Map<String, String> projects, Map<String, String> roles,
+    public record CompanyView(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                               Map<String, Employee> employees, Map<String, Resource> resources, List<PolicyView> policies) {}
     public record Problem(String message, Result explanation) {}
 
@@ -80,19 +88,38 @@ public class CompanyController {
     List<String> permissions(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
         var company = store.load(simulation);
         return Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
-                .filter(action -> permits(company, actor, action, Optional.empty())).toList();
+                .filter(action -> mayAdminister(company, actor, action)).toList();
     }
 
-    /** The documents this person can do something with, and what they can do. Others are not mentioned. */
+    /** What the company records about this person. Everyone can see their own. */
+    @GetMapping("/{simulation}/profile")
+    Profile profile(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
+        var company = store.load(simulation);
+        var person = company.employees().get(actor);
+        if (person == null) throw new IllegalArgumentException("Unknown id " + actor);
+        return new Profile(person.name(),
+                person.departments().stream().map(id -> company.departments().get(id).name()).sorted().toList(),
+                person.projects().stream().map(id -> company.projects().get(id).name()).sorted().toList(),
+                person.roles().stream().map(role -> new RoleView(company.roles().get(role.role()), switch (role.type()) {
+                    case COMPANY -> null;
+                    case DEPARTMENT -> company.departments().get(role.scope().orElseThrow()).name();
+                    case PROJECT -> company.projects().get(role.scope().orElseThrow()).name();
+                })).toList(),
+                new TreeMap<>(company.attributes()).entrySet().stream()
+                        .map(e -> new AttributeView(e.getValue().label(), person.custom().get(e.getKey()))).toList());
+    }
+
+    /** The documents this person can see and what they can do with each. Hidden ones are not mentioned or counted. */
     @GetMapping("/{simulation}/documents")
     List<Document> documents(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
         var company = store.load(simulation);
         var documents = new ArrayList<Document>();
         new TreeMap<>(company.resources()).forEach((id, resource) -> {
-            var actions = Company.DOCUMENT_ACTIONS.stream().sorted()
-                    .filter(action -> permits(company, actor, action, Optional.of(id))).toList();
-            if (!actions.isEmpty())
-                documents.add(new Document(id, resource.name(), resource.type(), resource.sensitivity(), actions));
+            if (!company.canSee(actor, id, LocalDate.now())) return;
+            var access = Company.DOCUMENT_USES.stream().map(action -> company.allowed(actor, action, id, LocalDate.now())
+                    .map(request -> new Access(action, true, request.project().orElse(null)))
+                    .orElseGet(() -> new Access(action, false, resource.projects().stream().sorted().findFirst().orElse(null)))).toList();
+            documents.add(new Document(id, resource.name(), resource.type(), resource.sensitivity(), access));
         });
         return documents;
     }
@@ -104,6 +131,10 @@ public class CompanyController {
         needs(question.employee(), "employee");
         needs(question.action(), "action");
         if (!question.employee().equals(actor)) CompanyService.require(company, actor, "inspect_access");
+        // A hidden document gets the same answer as one that does not exist, or asking would reveal it.
+        else if (question.resource() != null && !company.canSee(actor, question.resource(), LocalDate.now())
+                && !mayAdminister(company, actor, "inspect_access"))
+            throw new IllegalArgumentException("Unknown id " + question.resource());
         return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
                 Optional.ofNullable(question.project()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
     }
@@ -151,12 +182,9 @@ public class CompanyController {
         service.removeRole(simulation, actor, id, assignment(role, type, scope));
     }
 
-    private static boolean permits(Company company, String actor, String action, Optional<String> resource) {
-        // Approving on behalf of a project counts if any of the document's projects allows it.
-        var projects = new ArrayList<Optional<String>>(List.of(Optional.empty()));
-        resource.ifPresent(id -> company.resources().get(id).projects().forEach(p -> projects.add(Optional.of(p))));
-        return projects.stream().anyMatch(project -> company.decide(
-                new Request(actor, action, resource, project, LocalDate.now()), Mode.STANDARD).decision() == Decision.PERMIT);
+    private static boolean mayAdminister(Company company, String actor, String action) {
+        return company.decide(new Request(actor, action, Optional.empty(), Optional.empty(), LocalDate.now()),
+                Mode.STANDARD).decision() == Decision.PERMIT;
     }
 
     private static RoleAssignment assignment(String role, String type, Optional<String> scope) {

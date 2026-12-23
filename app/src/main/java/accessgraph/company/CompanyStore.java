@@ -50,7 +50,8 @@ public class CompanyStore {
                 .forEach(id -> insert("departments", simulation, row("department_id", id,
                         "name", company.departments().get(id).name(),
                         "parent_id", company.departments().get(id).parent().orElse(null))));
-        company.projects().forEach((id, name) -> insert("projects", simulation, row("project_id", id, "name", name)));
+        company.projects().forEach((id, p) -> insert("projects", simulation, row("project_id", id, "name", p.name(),
+                "department_id", p.department().orElse(null))));
         company.roles().forEach((id, name) -> insert("roles", simulation, row("role_id", id, "name", name)));
         company.attributes().forEach((key, a) -> insert("user_attribute_definitions", simulation, row(
                 "attribute_key", key, "label", a.label(), "value_type", a.type().name().toLowerCase(),
@@ -76,7 +77,7 @@ public class CompanyStore {
     /** Deletes in this order because departments, projects and roles cannot go while anything still uses them. */
     @Transactional
     public void delete(UUID simulation) {
-        for (var table : List.of("resources", "users", "policies", "simulations")) {
+        for (var table : List.of("resources", "users", "policies", "projects", "simulations")) {
             db.sql("DELETE FROM " + table + " WHERE simulation_id = :s").param("s", simulation).update();
         }
     }
@@ -161,7 +162,8 @@ public class CompanyStore {
 
         var departments = map(simulation, "departments", "department_id", row -> new Department(
                 row.getString("name"), Optional.ofNullable(row.getString("parent_id"))));
-        var projects = map(simulation, "projects", "project_id", row -> row.getString("name"));
+        var projects = map(simulation, "projects", "project_id", row -> new Project(
+                row.getString("name"), Optional.ofNullable(row.getString("department_id"))));
         var roles = map(simulation, "roles", "role_id", row -> row.getString("name"));
         var attributes = attributes(simulation);
 

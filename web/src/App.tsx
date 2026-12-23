@@ -1,0 +1,229 @@
+import { useEffect, useState } from 'react';
+import * as api from './api';
+import type { Check, Doc, Person, Profile, Result } from './api';
+import { describe, interpret } from './explain';
+
+const ADMINISTRATION: Record<string, string> = {
+  assign_roles: 'Assign roles',
+  edit_organization: 'Change departments',
+  edit_policies: 'Edit policies',
+  inspect_access: "Inspect other people's access",
+};
+
+/** Everything one person sees, loaded together so that the page never mixes two people. */
+type View = { viewAs: string; profile: Profile; permissions: string[]; documents: Doc[] };
+
+const canOpen = (doc: Doc) => doc.access.some((a) => a.action === 'read' && a.allowed);
+
+export function App({ simulation, people }: { simulation: string; people: Person[] }) {
+  const [viewAs, setViewAs] = useState(() => (people.find((p) => p.id === 'sally') ?? people[0])?.id ?? '');
+  const [version, setVersion] = useState(0);
+  const [view, setView] = useState<View>();
+  const [selected, setSelected] = useState<string>();
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    let current = true;
+    Promise.all([
+      api.getProfile(simulation, viewAs),
+      api.getPermissions(simulation, viewAs),
+      api.getDocuments(simulation, viewAs),
+    ]).then(
+      ([profile, permissions, documents]) => {
+        // Ignores a slow answer about someone who is no longer selected.
+        if (!current) return;
+        setView({ viewAs, profile, permissions, documents });
+        setError(undefined);
+      },
+      (e: Error) => {
+        if (!current) return;
+        setView(undefined);
+        setError(e.message);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [simulation, viewAs, version]);
+
+  async function reset() {
+    try {
+      await api.reset(simulation);
+      setVersion((v) => v + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const document = view?.documents.find((d) => d.id === selected);
+  return (
+    <>
+      <header>
+        <h1>AccessGraph</h1>
+        <label>
+          View as
+          <select value={viewAs} onChange={(e) => setViewAs(e.target.value)}>
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button onClick={reset}>Reset company</button>
+      </header>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {view && (
+        <main aria-busy={view.viewAs !== viewAs}>
+          <ProfileCard profile={view.profile} permissions={view.permissions} />
+          <section aria-labelledby="documents">
+            <h2 id="documents">Documents {view.profile.name} can see</h2>
+            {view.documents.length === 0 && <p>There are no documents to show.</p>}
+            <ul className="documents">
+              {view.documents.map((d) => (
+                <li key={d.id}>
+                  <button
+                    className={canOpen(d) ? 'document' : 'document locked'}
+                    aria-pressed={d.id === selected}
+                    onClick={() => setSelected(d.id)}
+                  >
+                    <span className="name">{d.name}</span>
+                    <span className="detail">
+                      {d.type}, {d.sensitivity}
+                    </span>
+                    <span className="status">{canOpen(d) ? 'Open' : '🔒 Locked'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section aria-labelledby="access" aria-live="polite">
+            <h2 id="access">{document ? document.name : 'Access details'}</h2>
+            {document ? (
+              document.access.map((access) => (
+                <Decision
+                  key={`${view.viewAs} ${document.id} ${access.action} ${version}`}
+                  simulation={simulation}
+                  viewAs={view.viewAs}
+                  name={view.profile.name}
+                  document={document.id}
+                  access={access}
+                />
+              ))
+            ) : (
+              <p>Choose a document to see what {view.profile.name} can do with it, and why.</p>
+            )}
+          </section>
+        </main>
+      )}
+    </>
+  );
+}
+
+function ProfileCard({ profile, permissions }: { profile: Profile; permissions: string[] }) {
+  return (
+    <section aria-labelledby="profile">
+      <h2 id="profile">{profile.name}</h2>
+      <dl>
+        <dt>Departments</dt>
+        <dd>{profile.departments.join(', ') || 'None'}</dd>
+        <dt>Projects</dt>
+        <dd>{profile.projects.join(', ') || 'None'}</dd>
+        <dt>Roles</dt>
+        {profile.roles.length === 0 && <dd>None</dd>}
+        {profile.roles.map((r) => (
+          <dd key={`${r.role} ${r.scope}`}>
+            {r.role} <span className="detail">{r.scope ? `of ${r.scope}` : 'across the company'}</span>
+          </dd>
+        ))}
+        {profile.attributes.map((a) => [
+          <dt key={a.label}>{a.label}</dt>,
+          <dd key={`${a.label} value`} className={a.value === null ? 'missing' : undefined}>
+            {format(a.value)}
+          </dd>,
+        ])}
+        <dt>Administration</dt>
+        {permissions.length === 0 && <dd>None</dd>}
+        {permissions.map((p) => (
+          <dd key={p}>{ADMINISTRATION[p] ?? p}</dd>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function format(value: unknown): string {
+  if (value === null) return 'No record';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return Array.isArray(value) ? value.map(format).join(', ') || 'None' : String(value);
+}
+
+type DecisionProps = { simulation: string; viewAs: string; name: string; document: string; access: api.Access };
+
+function Decision({ simulation, viewAs, name, document, access }: DecisionProps) {
+  const [result, setResult] = useState<Result>();
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    let current = true;
+    api.explain(simulation, viewAs, document, access).then(
+      (r) => current && setResult(r),
+      (e: Error) => current && setError(e.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [simulation, viewAs, document, access]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!result) return null;
+  const { reason, required, grants, notApplicable } = interpret(name, result);
+  const permitted = result.decision === 'PERMIT';
+  return (
+    <article className={permitted ? 'permit' : 'deny'}>
+      <h3>
+        {permitted ? '✓' : '✕'} {name} {permitted ? 'can' : 'cannot'} {access.action} this
+      </h3>
+      <p>{reason}</p>
+      <Checks title="Required rules" note="All of these must be met." checks={required} />
+      <Checks title="Ways to get access" note="One match is enough." checks={grants} />
+      {notApplicable.length > 0 && (
+        <details>
+          <summary>Policies that do not apply here ({notApplicable.length})</summary>
+          <ul>
+            {notApplicable.map((c) => (
+              <li key={c.name}>{c.name}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </article>
+  );
+}
+
+function Checks({ title, note, checks }: { title: string; note: string; checks: Check[] }) {
+  if (checks.length === 0) return null;
+  return (
+    <>
+      <h4>
+        {title} <span className="detail">{note}</span>
+      </h4>
+      <ul className="checks">
+        {checks.map((check) => {
+          const { symbol, text, tone } = describe(check);
+          return (
+            <li key={check.name} className={tone}>
+              <span aria-hidden="true">{symbol}</span>
+              <span>{check.name}</span>
+              <span className="outcome">{text}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}

@@ -1,0 +1,48 @@
+import { expect, test } from 'vitest';
+import type { Check, Outcome } from './api';
+import { describe, interpret } from './explain';
+
+const requirement = (name: string, outcome: Outcome): Check => ({ name, kind: 'REQUIREMENT', outcome });
+const grant = (name: string, outcome: Outcome): Check => ({ name, kind: 'GRANT', outcome });
+
+test('a permitted request names what gave access', () => {
+  const result = interpret('Sally', {
+    decision: 'PERMIT',
+    trace: [requirement('Training', 'PASSED'), requirement('Budgets', 'NOT_APPLICABLE'), grant('Project', 'PASSED'), grant('Manager', 'FAILED')],
+  });
+  expect(result.reason).toBe('Every required rule is met, and access comes from “Project”.');
+  expect(result.required.map((c) => c.name)).toEqual(['Training']);
+  expect(result.notApplicable.map((c) => c.name)).toEqual(['Budgets']);
+});
+
+test('a matching grant does not hide the rule that blocks it', () => {
+  const { reason } = interpret('Sally', {
+    decision: 'DENY',
+    trace: [requirement('Budgets', 'FAILED'), grant('Project', 'PASSED')],
+  });
+  expect(reason).toBe('Sally does not meet “Budgets”. “Project” would give access, but a required rule always wins.');
+});
+
+test('missing information is not reported as a failure', () => {
+  const { reason } = interpret('Henry', {
+    decision: 'DENY',
+    trace: [requirement('Training', 'UNKNOWN_CONDITION'), requirement('Budgets', 'FAILED'), grant('Project', 'FAILED')],
+  });
+  expect(reason).toBe(
+    'Henry does not meet “Budgets”. Information is missing for “Training”, so it does not count as met. No policy gives this access either.',
+  );
+  expect(describe(requirement('Training', 'UNKNOWN_CONDITION')).text).toBe('Information missing');
+});
+
+test('a request that nothing allows is denied by default', () => {
+  const { reason } = interpret('Omar', {
+    decision: 'DENY',
+    trace: [requirement('Training', 'PASSED'), grant('Project', 'FAILED')],
+  });
+  expect(reason).toBe('No policy gives Omar this access.');
+});
+
+test('a grant that does not match is neutral, not an error', () => {
+  expect(describe(grant('Project', 'FAILED')).tone).toBe('neutral');
+  expect(describe(requirement('Training', 'FAILED')).tone).toBe('bad');
+});

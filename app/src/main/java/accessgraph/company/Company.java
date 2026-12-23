@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import accessgraph.AuthorizationEngine;
 import accessgraph.AuthorizationEngine.Check;
 import accessgraph.AuthorizationEngine.Decision;
@@ -23,11 +24,15 @@ import accessgraph.Facts;
  * One consistent snapshot of a fictional company. Turns a request into the facts that policies use.
  * Changes produce a new snapshot, so an earlier decision can always be replayed.
  */
-public record Company(Map<String, Department> departments, Map<String, String> projects, Map<String, String> roles,
+public record Company(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
                       Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
                       Map<String, Resource> resources, List<Rule> rules) {
 
-    public static final Set<String> DOCUMENT_ACTIONS = Set.of("read", "approve");
+    /** Seeing that a document exists. Someone who can discover it and do nothing else sees it locked. */
+    public static final String DISCOVER = "discover";
+    /** What someone can do with a document once they know about it. */
+    public static final List<String> DOCUMENT_USES = List.of("read", "approve");
+    public static final Set<String> DOCUMENT_ACTIONS = Set.of(DISCOVER, "read", "approve");
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
             Set.of("edit_policies", "assign_roles", "edit_organization", "inspect_access");
     /** The role that the protected rule recognizes. It counts only when it applies to the whole company. */
@@ -38,6 +43,9 @@ public record Company(Map<String, Department> departments, Map<String, String> p
 
     /** The parent is empty for a top-level department. */
     public record Department(String name, Optional<String> parent) {}
+
+    /** The department that runs the project, if there is one. People from other departments can still join. */
+    public record Project(String name, Optional<String> department) {}
 
     /** Holds the role's id, so renaming a role cannot break a policy. Only a company-wide role has no scope. */
     public record RoleAssignment(String role, ScopeType type, Optional<String> scope) {
@@ -87,6 +95,7 @@ public record Company(Map<String, Department> departments, Map<String, String> p
         rules = List.copyOf(rules);
 
         for (var id : departments.keySet()) path(departments, id);
+        for (var project : projects.values()) if (project.department().isPresent()) find(departments, project.department().get());
         for (var employee : employees.values()) {
             for (var id : employee.departments()) find(departments, id);
             for (var id : employee.projects()) find(projects, id);
@@ -151,17 +160,20 @@ public record Company(Map<String, Department> departments, Map<String, String> p
 
         facts.put("request.action", request.action());
         facts.put("request.date", request.date());
-        if (forDocument) documentFacts(find(resources, request.resource().get()), request.project(), facts);
+        if (forDocument) documentFacts(request.resource().get(), request.project(), facts);
         else {
             if (request.project().isPresent()) throw new IllegalArgumentException(request.action() + " does not take a project");
             // Company settings count as internal, so requirements such as training also cover people given limited rights.
             facts.putAll(Map.of("resource.type", "company", "resource.sensitivity", "internal",
-                    "resource.owner_departments", List.of(), "resource.projects", List.of()));
+                    "resource.owner_departments", List.of(), "resource.projects", List.of(),
+                    "resource.departments", List.of(), "resource.department_paths", List.of()));
         }
         return new Facts(facts);
     }
 
-    private void documentFacts(Resource resource, Optional<String> forProject, Map<String, Object> facts) {
+    private void documentFacts(String id, Optional<String> forProject, Map<String, Object> facts) {
+        var resource = find(resources, id);
+        facts.put("resource.id", id);
         facts.put("resource.type", resource.type());
         facts.put("resource.sensitivity", resource.sensitivity());
         facts.put("resource.owner_type", resource.ownerType().name().toLowerCase());
@@ -171,12 +183,39 @@ public record Company(Map<String, Department> departments, Map<String, String> p
                 ? path(departments, resource.owner()) : List.of());
         facts.put("resource.projects", List.copyOf(resource.projects()));
 
+        // Wider than ownership. A document also relates to the departments that run its projects.
+        var related = new LinkedHashSet<String>();
+        if (resource.ownerType() == OwnerType.DEPARTMENT) related.add(resource.owner());
+        if (resource.ownerType() == OwnerType.PROJECT) projects.get(resource.owner()).department().ifPresent(related::add);
+        for (var project : resource.projects()) projects.get(project).department().ifPresent(related::add);
+        var paths = new LinkedHashSet<String>();
+        for (var department : related) paths.addAll(path(departments, department));
+        facts.put("resource.departments", List.copyOf(related));
+        facts.put("resource.department_paths", List.copyOf(paths));
+
         forProject.ifPresent(project -> {
             // Without this check, a Banana lead could approve a Hermes document by claiming to act for Banana.
             if (!resource.projects().contains(project))
                 throw new IllegalArgumentException(resource.name() + " is not part of project " + project);
             facts.put("request.project", project);
         });
+    }
+
+    /**
+     * Finds a request that is allowed, if there is one. Someone may be able to approve a document
+     * on behalf of only one of its projects, so this tries each of them.
+     */
+    public Optional<Request> allowed(String employee, String action, String resource, LocalDate date) {
+        return Stream.concat(Stream.of(Optional.<String>empty()),
+                        find(resources, resource).projects().stream().sorted().map(Optional::of))
+                .map(project -> new Request(employee, action, Optional.of(resource), project, date))
+                .filter(request -> decide(request, Mode.STANDARD).decision() == Decision.PERMIT).findFirst();
+    }
+
+    /** Anyone who can use a document can see it, even if no policy mentions discovering it. */
+    public boolean canSee(String employee, String resource, LocalDate date) {
+        return Stream.concat(Stream.of(DISCOVER), DOCUMENT_USES.stream())
+                .anyMatch(action -> allowed(employee, action, resource, date).isPresent());
     }
 
     public boolean isAdministrator(String employee) {
