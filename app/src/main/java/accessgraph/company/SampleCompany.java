@@ -1,0 +1,121 @@
+package accessgraph.company;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import accessgraph.AuthorizationEngine.Kind;
+import accessgraph.AuthorizationEngine.Mode;
+import accessgraph.AuthorizationEngine.Outcome;
+import accessgraph.Expression;
+import accessgraph.Expression.*;
+import accessgraph.company.Company.*;
+import static accessgraph.Expression.Operator.*;
+
+/** Fictional data and editable default policies. Run it to print decisions before and after a reorganization. */
+public final class SampleCompany {
+    private SampleCompany() {}
+
+    static final LocalDate TODAY = LocalDate.of(2026, 12, 22);
+
+    public static Company create() {
+        var trained = Map.<String, Object>of("training_completed", true);
+        return new Company(
+            Map.of("engineering", new Department("Engineering", Optional.empty()),
+                "software", new Department("Software Engineering", Optional.of("engineering")),
+                "backend", new Department("Backend", Optional.of("software")),
+                "hardware", new Department("Hardware", Optional.of("engineering")),
+                "operations", new Department("Operations", Optional.empty()),
+                "sales", new Department("Sales", Optional.empty())),
+            Map.of("banana", "Banana", "hermes", "Hermes", "kiwi", "Kiwi"),
+            Map.of("sally", new Employee("Sally", Set.of("engineering"), Set.of("banana", "hermes"), List.of(
+                    new RoleAssignment("Software Engineer", ScopeType.COMPANY, Optional.empty()),
+                    new RoleAssignment("Manager", ScopeType.DEPARTMENT, Optional.of("engineering")),
+                    new RoleAssignment("Lead", ScopeType.PROJECT, Optional.of("banana")),
+                    new RoleAssignment("Contributor", ScopeType.PROJECT, Optional.of("hermes"))), trained),
+                "omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi"), List.of(
+                    new RoleAssignment("Manager", ScopeType.DEPARTMENT, Optional.of("backend"))), trained),
+                "hana", new Employee("Hana", Set.of("hardware"), Set.of(), List.of(), trained),
+                "henry", new Employee("Henry", Set.of("sales"), Set.of("hermes"), List.of(), Map.of())),
+            Map.of("handbook", new Resource("Employee Handbook", "public", OwnerType.DEPARTMENT, "operations", Set.of()),
+                "manual", new Resource("Engineering Manual", "internal", OwnerType.DEPARTMENT, "engineering", Set.of()),
+                "api", new Resource("API Design", "internal", OwnerType.DEPARTMENT, "backend", Set.of()),
+                "prototype", new Resource("Kiwi Prototype", "restricted", OwnerType.DEPARTMENT, "backend", Set.of("kiwi")),
+                "banana-plan", new Resource("Banana Plan", "internal", OwnerType.PROJECT, "banana", Set.of("banana")),
+                "hermes-plan", new Resource("Hermes Plan", "internal", OwnerType.PROJECT, "hermes", Set.of("hermes"))),
+            defaultRules());
+    }
+
+    private static List<Rule> defaultRules() {
+        var sharesProject = new AnyItem(new Attribute("user.projects"),
+                new Compare(new Item(), IN, new Attribute("resource.projects")));
+        return List.of(
+            new Rule("Training completed", Kind.REQUIREMENT, new Not(sensitivity("public")),
+                new Compare(new Attribute("user.custom.training_completed"), EQUAL, new Literal(true))),
+            // Handles the exception to managers seeing everything below them.
+            new Rule("Restricted documents need project membership", Kind.REQUIREMENT, sensitivity("restricted"),
+                sharesProject),
+
+            new Rule("Everyone reads public documents", Kind.GRANT, action("read"), sensitivity("public")),
+            // Checks the owner itself. Comparing both full paths would match siblings through a shared parent.
+            new Rule("Department members read", Kind.GRANT, action("read"), new And(List.of(
+                new Compare(new Attribute("resource.owner_type"), EQUAL, new Literal("department")),
+                new Compare(new Attribute("resource.owner"), IN, new Attribute("user.departments"))))),
+            new Rule("Department managers read and approve", Kind.GRANT, action("read", "approve"),
+                role("Manager", "department", IN, new Attribute("resource.owner_departments"))),
+            new Rule("Project members read", Kind.GRANT, action("read"), sharesProject),
+            new Rule("Project leads approve for their project", Kind.GRANT, action("approve"),
+                role("Lead", "project", EQUAL, new Attribute("request.project"))));
+    }
+
+    private static Expression sensitivity(String level) {
+        return new Compare(new Attribute("resource.sensitivity"), EQUAL, new Literal(level));
+    }
+
+    private static Expression action(String... names) {
+        return new Compare(new Attribute("request.action"), IN, new Literal(List.of(names)));
+    }
+
+    /** Checks the role, its scope type and its scope on one assignment at a time. */
+    static Expression role(String name, String scopeType, Operator operator, Operand scope) {
+        return new AnyItem(new Attribute("user.roles"), new And(List.of(
+                new Compare(new ItemField("role"), EQUAL, new Literal(name)),
+                new Compare(new ItemField("scope_type"), EQUAL, new Literal(scopeType)),
+                new Compare(new ItemField("scope"), operator, scope))));
+    }
+
+    public static void main(String[] args) {
+        var before = create();
+        var after = before.moveDepartment("backend", Optional.of("operations"));
+        var requests = List.of(
+            request("sally", "approve", "api"), request("sally", "approve", "manual"),
+            request("sally", "read", "prototype"), request("omar", "read", "prototype"),
+            request("omar", "read", "manual"), request("hana", "read", "api"),
+            request("henry", "read", "handbook"), request("henry", "read", "hermes-plan"),
+            request("sally", "approve", "banana-plan", "banana"), request("sally", "approve", "hermes-plan", "hermes"));
+        System.out.printf("%-34s %-8s %-8s %s%n", "Request", "Before", "After", "Reason after Backend moves to Operations");
+        for (var request : requests) {
+            var result = after.decide(request, Mode.EXPLAIN);
+            var blocked = result.trace().stream().filter(c -> c.kind() == Kind.REQUIREMENT
+                    && c.outcome() != Outcome.PASSED && c.outcome() != Outcome.NOT_APPLICABLE)
+                    .map(c -> c.name() + " (" + c.outcome() + ")").toList();
+            var granted = result.trace().stream().filter(c -> c.kind() == Kind.GRANT && c.outcome() == Outcome.PASSED)
+                    .map(c -> c.name()).toList();
+            System.out.printf("%-34s %-8s %-8s %s%n",
+                    after.employees().get(request.employee()).name() + " " + request.action() + "s "
+                            + after.resources().get(request.resource()).name(),
+                    before.decide(request, Mode.EXPLAIN).decision(), result.decision(),
+                    !blocked.isEmpty() ? "Blocked by: " + String.join(", ", blocked)
+                            : granted.isEmpty() ? "No grant matches" : "Granted by: " + String.join(", ", granted));
+        }
+    }
+
+    static Request request(String employee, String action, String resource) {
+        return new Request(employee, action, resource, Optional.empty(), TODAY);
+    }
+
+    static Request request(String employee, String action, String resource, String project) {
+        return new Request(employee, action, resource, Optional.of(project), TODAY);
+    }
+}

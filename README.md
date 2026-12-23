@@ -2,22 +2,26 @@
 
 AccessGraph is a simulator for enterprise access management in development. A visitor will select an employee from a fictional company, see what that employee can do, and explore why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. The database, API and React application remain to be built.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies in memory. The database, API and React application remain to be built.
 
 ## Run the first prototype
 
 Open AccessGraph-Apollo.html beside this project folder. The exported page works offline. To regenerate it with JDK 21, run the following in PowerShell from the AccessGraph directory with java and javac on PATH.
 
 ```powershell
-javac --release 21 -d build engine/src/main/java/accessgraph/*.java engine/src/test/java/accessgraph/*.java engine/demo/ApolloDemo.java
+javac --release 21 -d build engine/src/main/java/accessgraph/*.java engine/src/test/java/accessgraph/*.java engine/demo/ApolloDemo.java app/src/main/java/accessgraph/company/*.java app/src/test/java/accessgraph/company/*.java
 java -cp build accessgraph.EngineTest
 java -cp build accessgraph.ExpressionTest
+java -cp build accessgraph.company.CompanyTest
+java -cp build accessgraph.company.SampleCompany
 java -cp build accessgraph.ApolloDemo engine/demo/apollo.template.html ../AccessGraph-Apollo.html
 ```
 
 The [tests](engine/src/test/java/accessgraph/EngineTest.java) enumerate all 81 truth combinations of two applicable requirements and two applicable grants in each mode. Separate checks cover unknown targets, inapplicable policies, default denial, evaluation order and skipped conditions.
 
 The [expression tests](engine/src/test/java/accessgraph/ExpressionTest.java) check 20,000 random policies with missing fields. For each one, a separate two-valued evaluator fills the gaps in every possible way. The real evaluator must return true or false when all versions agree and unknown when they do not.
+
+The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cover department moves, restricted documents, project roles and invalid data. They also compare 19,200 decisions in random department hierarchies with a separate search. SampleCompany prints decisions before and after a department moves.
 
 ## Design notes
 

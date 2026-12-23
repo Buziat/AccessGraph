@@ -21,6 +21,20 @@ For the expected three to six levels, short walks are a reasonable starting poin
 
 Moving an entire subtree changes one parent link after checking for cycles. This updates company data without changing the schema. A closure table would also require maintaining the affected ancestor paths. Reconsider it only if measurements justify the extra work.
 
+## Step 11 decision: role authority reaches down
+
+Membership reaches up and authority reaches down. Someone in Backend also belongs to Engineering. A Manager of Engineering has authority over documents owned by Backend, and a Manager of Backend has none over documents owned by Engineering.
+
+The [company snapshot](../app/src/main/java/accessgraph/company/Company.java) supplies `resource.owner_departments`, which lists the owning department and each one above it. A policy checks whether the role's scope is in that list.
+
+Reaching down matches how companies usually work. It costs flexibility, and one high-level assignment can cover a lot. Three points follow.
+
+- Handle exceptions with a mandatory requirement. The sample company requires project membership for restricted documents, so a manager without it is blocked even though the manager grant matches.
+- Moving a department changes who has authority over its documents. No role assignment changes, so show an administrator the effect before the move.
+- Check membership against `resource.owner`, not the full list. Backend and Hardware both sit under Engineering, so comparing both full paths would let each read the other's documents.
+
+A policy that needs less reach can compare the role's scope with `resource.owner`.
+
 ## Cache policy for a future optimization
 
 Start without a cache shared across requests. If measurements justify caching, reuse department paths within each simulation. When a hierarchy change commits, discard the entire affected simulation's hierarchy cache. Rebuild paths on demand. Leave other simulations untouched. Subsequent evaluations must use the new hierarchy even if an earlier evaluation finishes later.

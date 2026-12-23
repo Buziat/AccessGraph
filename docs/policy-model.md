@@ -39,6 +39,8 @@ The accepted cost is a more complex evaluator, policy builder and explanation. E
 | Java works out the relevant roles before evaluation | Policies are shorter, but the scope rule is hidden from the administrator. |
 | Combined labels such as Lead:Banana | Each project needs its own policy, and a policy cannot refer to leads in general. |
 
+The caller supplies the project in a request. The application rejects a project that the document does not belong to. Otherwise a Banana lead could approve a Hermes document by claiming to act for Banana.
+
 The operator IN tests whether a list contains a value, such as whether an assignment's project is among a document's projects. Records in lists come from relational tables. Custom employee attributes still allow lists of single values only. A list check inside another list check multiplies the work, so include it in the resource limits set before public hosting.
 ## Proposed relational keys
 
