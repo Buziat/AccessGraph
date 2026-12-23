@@ -123,12 +123,7 @@ public final class SampleCompany {
                 new Compare(new Attribute("user.id"), IN, new Attribute("request.in_charge"))),
             new Rule("step-in", "Someone higher up can step in", Kind.GRANT, true,
                 action(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS),
-                new Compare(new Attribute("user.id"), IN, new Attribute("request.higher_up"))),
-            // Step 25. Off at first, so only administrators let anyone past a required rule. It helps only where they are in charge.
-            new Rule("managers-bypass", "Department managers can let exceptions past required rules", Kind.GRANT, false, action(Company.BYPASS_RULES),
-                new AnyItem(new Attribute("user.roles"), new And(List.of(
-                    new Compare(new ItemField("role"), EQUAL, new Literal("manager")),
-                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("department")))))));
+                new Compare(new Attribute("user.id"), IN, new Attribute("request.higher_up"))));
     }
 
     private static Expression sensitivity(String level) {

@@ -12,8 +12,13 @@ import org.junit.jupiter.api.function.Executable;
 import accessgraph.AuthorizationEngine.Decision;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
+import accessgraph.Expression.And;
+import accessgraph.Expression.AnyItem;
 import accessgraph.Expression.Attribute;
+import accessgraph.Expression.Compare;
 import accessgraph.Expression.HasItems;
+import accessgraph.Expression.ItemField;
+import accessgraph.Expression.Literal;
 import accessgraph.company.AttributeDefinition.Type;
 import accessgraph.company.Company.*;
 import static accessgraph.AuthorizationEngine.Decision.*;
@@ -226,8 +231,11 @@ class CompanyTest {
         assertEquals(List.of(), company.approvers(new Reading("sally", "hermes-budget"), SampleCompany.TODAY));
         // Kiwi Prototype needs project membership, so only an administrator can let Sally read it.
         assertEquals(List.of(), company.approvers(new Reading("sally", "prototype"), SampleCompany.TODAY));
-        var bypass = company.rules().stream().filter(r -> r.id().equals("managers-bypass")).findFirst().orElseThrow();
-        var trusting = company.savePolicy(new Rule(bypass.id(), bypass.name(), bypass.kind(), true, bypass.applies(), bypass.condition()));
+        // No policy gives anyone else this right at first, and one can.
+        var trusting = company.savePolicy(new Rule("bypass", "Department managers approve requests that break a required rule", Kind.GRANT, true,
+                new Compare(new Attribute("request.action"), EQUAL, new Literal(Company.BYPASS_RULES)),
+                new AnyItem(new Attribute("user.roles"), new And(List.of(new Compare(new ItemField("role"), EQUAL, new Literal("manager")),
+                        new Compare(new ItemField("scope_type"), EQUAL, new Literal("department")))))));
         assertEquals(List.of("omar"), trusting.approvers(new Reading("sally", "prototype"), SampleCompany.TODAY));
         assertEquals(false, trusting.mayApprove("sally", new Reading("sally", "prototype"), SampleCompany.TODAY));
         // The right counts only where they are in charge.

@@ -451,7 +451,7 @@ class ApiTest {
         about.values().forEach(java.util.Collections::sort);
         assertEquals(Map.of("SEE", List.of("department-discover", "manager-discover", "project-discover"),
                 "USE", List.of("budget", "department-read", "everyone", "lead-approve", "manager-access", "project-read", "public-read", "restricted", "training"),
-                "COMPANY", List.of("fact-recorders", "hr-attributes", "hr-people", "in-charge", "managers-bypass", "role-givers", "step-in")), about);
+                "COMPANY", List.of("fact-recorders", "hr-attributes", "hr-people", "in-charge", "role-givers", "step-in")), about);
     }
 
     /** What the page shows for "Information missing". */
