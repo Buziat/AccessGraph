@@ -2,26 +2,45 @@
 
 AccessGraph is a simulator for enterprise access management in development. A visitor will select an employee from a fictional company, see what that employee can do, and explore why individual requests succeed or fail.
 
-**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies in memory. The database, API and React application remain to be built.
+**Status** — The [Java engine](engine/src/main/java/accessgraph/AuthorizationEngine.java) combines requirements and grants and reports a trace in Standard and Explain modes. The Apollo demo uses three Java rules and one fixed read request. Its offline page lets you select any of 24 precomputed traces. The [expression evaluator](engine/src/main/java/accessgraph/Expression.java) runs policy conditions stored as data, including nested AND, OR and NOT groups. A [fictional company](app/src/main/java/accessgraph/company/SampleCompany.java) runs real requests through default policies. Spring Boot saves the company in PostgreSQL and loads it back. Policies are still defined in Java. Stored policies, the API and the React application remain to be built.
 
-## Run the first prototype
+## Build and run
 
-Open AccessGraph-Apollo.html beside this project folder. The exported page works offline. To regenerate it with JDK 21, run the following in PowerShell from the AccessGraph directory with java and javac on PATH.
+You need JDK 21 and PostgreSQL 15 or later. Create a role named accessgraph that owns two databases, accessgraph and accessgraph_test. Put its password in `local.properties` in this folder. Git ignores that file.
+
+```properties
+spring.datasource.password=your-password
+```
+
+Then run the following from this folder. On macOS or Linux, use `./mvnw`.
 
 ```powershell
-javac --release 21 -d build engine/src/main/java/accessgraph/*.java engine/src/test/java/accessgraph/*.java engine/demo/ApolloDemo.java app/src/main/java/accessgraph/company/*.java app/src/test/java/accessgraph/company/*.java
-java -cp build accessgraph.EngineTest
-java -cp build accessgraph.ExpressionTest
-java -cp build accessgraph.company.CompanyTest
-java -cp build accessgraph.company.SampleCompany
-java -cp build accessgraph.ApolloDemo engine/demo/apollo.template.html ../AccessGraph-Apollo.html
+.\mvnw.cmd verify
+java -jar app/target/app-0.1.0.jar
 ```
+
+The first command builds everything and runs all tests. The second creates the tables on first use, saves the fictional company, loads it back and prints decisions before and after a department moves.
+
+The engine folder is plain Java with no dependencies. The app folder holds the company model, database access and Spring Boot application.
+
+## First prototype
+
+Open AccessGraph-Apollo.html beside this project folder. The page works offline. To regenerate it after a build, run the following.
+
+```powershell
+javac -cp engine/target/classes -d build engine/demo/ApolloDemo.java
+java -cp "engine/target/classes;build" accessgraph.ApolloDemo engine/demo/apollo.template.html ../AccessGraph-Apollo.html
+```
+
+## Tests
 
 The [tests](engine/src/test/java/accessgraph/EngineTest.java) enumerate all 81 truth combinations of two applicable requirements and two applicable grants in each mode. Separate checks cover unknown targets, inapplicable policies, default denial, evaluation order and skipped conditions.
 
 The [expression tests](engine/src/test/java/accessgraph/ExpressionTest.java) check 20,000 random policies with missing fields. For each one, a separate two-valued evaluator fills the gaps in every possible way. The real evaluator must return true or false when all versions agree and unknown when they do not.
 
-The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cover department moves, restricted documents, project roles and invalid data. They also compare 19,200 decisions in random department hierarchies with a separate search. SampleCompany prints decisions before and after a department moves.
+The [company tests](app/src/test/java/accessgraph/company/CompanyTest.java) cover department moves, restricted documents, project roles and invalid data. They also compare 19,200 decisions in random department hierarchies with a separate search.
+
+The [store tests](app/src/test/java/accessgraph/company/CompanyStoreTest.java) run against PostgreSQL. They check that a loaded company equals the saved one, that simulations stay separate and that the database rejects invalid rows written without Java. Two of them use competing connections, described in the [data model](docs/data-model.md).
 
 ## Design notes
 

@@ -47,3 +47,20 @@ The [department model](department-model.md) stores each department’s immediate
 The [attribute model](attribute-model.md) stores employee attributes in JSONB and resource attributes in fixed columns. Administrators can define six employee attribute types per simulation. Changes to a type and deletions require a review of affected values and policies.
 
 The [policy model](policy-model.md) stores expressions as JSONB and derives relational dependencies for change review.
+
+## Physical model
+
+The [first migration](../app/src/main/resources/db/migration/V1__company.sql) creates the tables for one company per simulation. Flyway applies numbered migrations in order. Never edit a migration after it has run anywhere that matters. Add a new one.
+
+- Every key starts with the simulation, so a foreign key cannot point into another visitor's company.
+- A resource has three optional owner columns and a check that exactly one is filled. Each column is a real foreign key, which a single owner column with a type could not be.
+- A role assignment refers to a role's id. Renaming a role does not affect policies.
+- The database refuses to delete a department, project or role that is in use. Deleting a simulation removes resources first, then users, then the rest.
+
+## Consistency under concurrent changes
+
+**Loading.** A company comes from several queries. At PostgreSQL's default level, each query can see a different moment, so a load could combine old departments with new employees. Loads run at repeatable read, where every query sees the same moment.
+
+**Moving a department.** Two moves can each be valid alone and form a cycle together, such as Sales under Operations and Operations under Sales. A move locks its simulation row before checking. The second move waits, then checks against the first one's result. Moves in different simulations do not wait for each other.
+
+Removing either protection makes its test fail.

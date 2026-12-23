@@ -20,8 +20,9 @@ import accessgraph.Facts;
  * One consistent snapshot of a fictional company. Turns a request into the facts that policies use.
  * Changes produce a new snapshot, so an earlier decision can always be replayed.
  */
-public record Company(Map<String, Department> departments, Map<String, String> projects,
-                      Map<String, Employee> employees, Map<String, Resource> resources, List<Rule> rules) {
+public record Company(Map<String, Department> departments, Map<String, String> projects, Map<String, String> roles,
+                      Map<String, AttributeDefinition> attributes, Map<String, Employee> employees,
+                      Map<String, Resource> resources, List<Rule> rules) {
 
     public enum ScopeType { COMPANY, DEPARTMENT, PROJECT }
     public enum OwnerType { EMPLOYEE, DEPARTMENT, PROJECT }
@@ -29,7 +30,7 @@ public record Company(Map<String, Department> departments, Map<String, String> p
     /** The parent is empty for a top-level department. */
     public record Department(String name, Optional<String> parent) {}
 
-    /** The scope is empty for a company-wide role and required otherwise. */
+    /** Holds the role's id, so renaming a role cannot break a policy. Only a company-wide role has no scope. */
     public record RoleAssignment(String role, ScopeType type, Optional<String> scope) {
         public RoleAssignment {
             if (scope.isPresent() == (type == ScopeType.COMPANY))
@@ -45,9 +46,17 @@ public record Company(Map<String, Department> departments, Map<String, String> p
 
     /** Lists direct memberships only. Custom attributes are the ones administrators define. */
     public record Employee(String name, Set<String> departments, Set<String> projects,
-                           List<RoleAssignment> roles, Map<String, Object> custom) {}
+                           List<RoleAssignment> roles, Map<String, Object> custom) {
+        public Employee {
+            departments = Set.copyOf(departments);
+            projects = Set.copyOf(projects);
+            roles = List.copyOf(roles);
+            custom = new Facts(custom).values();
+        }
+    }
 
-    public record Resource(String name, String sensitivity, OwnerType ownerType, String owner, Set<String> projects) {}
+    public record Resource(String name, String type, String sensitivity, OwnerType ownerType, String owner,
+                           Set<String> projects) {}
 
     public record Rule(String name, Kind kind, Expression applies, Expression condition) {}
 
@@ -57,6 +66,8 @@ public record Company(Map<String, Department> departments, Map<String, String> p
     public Company {
         departments = Map.copyOf(departments);
         projects = Map.copyOf(projects);
+        roles = Map.copyOf(roles);
+        attributes = Map.copyOf(attributes);
         employees = Map.copyOf(employees);
         resources = Map.copyOf(resources);
         rules = List.copyOf(rules);
@@ -66,8 +77,14 @@ public record Company(Map<String, Department> departments, Map<String, String> p
             for (var id : employee.departments()) find(departments, id);
             for (var id : employee.projects()) find(projects, id);
             for (var role : employee.roles()) {
+                find(roles, role.role());
                 if (role.type() == ScopeType.DEPARTMENT) find(departments, role.scope().orElseThrow());
                 if (role.type() == ScopeType.PROJECT) find(projects, role.scope().orElseThrow());
+            }
+            for (var entry : employee.custom().entrySet()) {
+                var definition = find(attributes, entry.getKey());
+                if (!definition.accepts(entry.getValue()))
+                    throw new IllegalArgumentException(definition.label() + " does not accept " + entry.getValue());
             }
         }
         for (var resource : resources.values()) {
@@ -101,6 +118,7 @@ public record Company(Map<String, Department> departments, Map<String, String> p
         // The separate prefix stops a custom attribute from replacing a fact such as user.departments.
         employee.custom().forEach((key, value) -> facts.put("user.custom." + key, value));
 
+        facts.put("resource.type", resource.type());
         facts.put("resource.sensitivity", resource.sensitivity());
         facts.put("resource.owner_type", resource.ownerType().name().toLowerCase());
         facts.put("resource.owner", resource.owner());
@@ -124,10 +142,13 @@ public record Company(Map<String, Department> departments, Map<String, String> p
     public Company moveDepartment(String id, Optional<String> parent) {
         var changed = new HashMap<>(departments);
         changed.put(id, new Department(find(departments, id).name(), parent));
-        return new Company(changed, projects, employees, resources, rules);
+        return new Company(changed, projects, roles, attributes, employees, resources, rules);
     }
 
-    /** The department followed by each one above it. Rejects cycles and missing parents. */
+    /** The department followed by each one above it. */
+    public List<String> departmentPath(String id) { return path(departments, id); }
+
+    /** Rejects cycles and missing parents. */
     private static List<String> path(Map<String, Department> departments, String id) {
         var path = new LinkedHashSet<String>();
         for (var next = Optional.of(id); next.isPresent(); next = find(departments, next.get()).parent()) {
