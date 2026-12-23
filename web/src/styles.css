@@ -151,6 +151,7 @@ article.deny h3, .bad > :not(:nth-child(2)) { color: var(--bad); }
 .checks li { display: grid; grid-template-columns: 1.25rem 1fr auto; gap: 0.25rem; padding: 0.4rem 0; }
 .checks li + li { border-top: 1px solid var(--line); }
 .outcome { font-size: 0.875rem; }
+article > .hint { margin-top: 0.9rem; }
 .hint button { padding: 0; font-size: 0.875rem; font-weight: inherit; color: inherit; background: none; border: none; border-radius: 4px; text-decoration: underline dotted; text-underline-offset: 0.25em; cursor: help; }
 .hint button:hover:not(:disabled) { background: none; }
 /* As wide as the decision, and right under the words so that the pointer can move into it. */

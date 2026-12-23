@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import * as api from './api';
 import type { Result, Step } from './api';
 import { describe, interpret, isUnknown } from './explain';
@@ -31,6 +31,8 @@ export function Decision({ simulation, viewAs, employee, name, document, access 
       <h3>
         {permitted ? '✓' : '✕'} {name} {permitted ? 'can' : 'cannot'} {access.action} this
       </h3>
+      <Checks title="Required rules" checks={required} />
+      <Checks title="Ways to get access" checks={grants} />
       <Hint label={`Why was this ${permitted ? 'approved' : 'denied'}?`}>
         <p>{reason}</p>
         {!administrator && (
@@ -45,8 +47,6 @@ export function Decision({ simulation, viewAs, employee, name, document, access 
           </>
         )}
       </Hint>
-      <Checks title="Required rules" checks={required} />
-      <Checks title="Ways to get access" checks={grants} />
     </article>
   );
 }
@@ -85,8 +85,18 @@ function Checks({ title, checks }: { title: string; checks: Step[] }) {
 /** Words that explain themselves when pointed at, focused or tapped. */
 function Hint({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [above, setAbove] = useState<number>();
+  const bubble = useRef<HTMLDivElement>(null);
   const touched = useRef(false);
   const id = useId();
+  // Goes above the words when it would not fit below them in the window.
+  useLayoutEffect(() => {
+    const box = bubble.current;
+    if (!box) return setAbove(undefined);
+    const words = box.parentElement!.getBoundingClientRect();
+    const fits = words.bottom + box.offsetHeight <= innerHeight || words.top < box.offsetHeight;
+    setAbove(fits ? undefined : box.closest('article')!.getBoundingClientRect().bottom - words.top);
+  }, [open]);
   return (
     <div
       className="hint"
@@ -107,7 +117,7 @@ function Hint({ label, children }: { label: string; children: ReactNode }) {
         {label}
       </button>
       {open && (
-        <div className="bubble" id={id} role="tooltip">
+        <div className="bubble" id={id} role="tooltip" ref={bubble} style={{ bottom: above }}>
           {children}
         </div>
       )}
