@@ -77,8 +77,8 @@ public record Preview(List<Effect> effects, List<Waiting> waiting, PolicyText po
         // Why someone is refused can reveal their record, so a partial preview leaves it out.
         var blocked = partial ? List.<Blocked>of() : rule.map(r -> blocked(r, after, date)).orElse(List.of());
         var bypassed = switch (change) {
-            case Change.RequestAccess ask -> after.ruleNames(after.obstacles(new Reading(actor, ask.wanted()), date));
-            case Change.Approve(var employee, Reading reading) -> after.ruleNames(after.employees().get(employee).exceptions().get(reading.document()));
+            case Change.RequestAccess ask -> after.ruleNames(after.obstacles(new Reading(actor, ask.wanted()), date), actor, date);
+            case Change.Approve(var employee, Reading reading) -> after.ruleNames(after.employees().get(employee).exceptions().get(reading.document()), actor, date);
             default -> List.<String>of();
         };
         var removal = change instanceof Change.RemoveFact(var fact) ? new Removal(

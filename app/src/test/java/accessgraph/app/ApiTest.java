@@ -1074,6 +1074,63 @@ class ApiTest {
         expectChange(204, "maya", hidden.replace("forecast", "handbook"));
     }
 
+    /** Step 27. An explanation lists the policies that do not apply, and a policy's name can contain a hidden document's. */
+    @Test
+    void explanationsDoNotNameHiddenDocuments() throws Exception {
+        expectChange(204, "bob", sentence(false, "\"type\":\"PROJECT\",\"id\":\"kiwi\"", "\"read\"", "\"type\":\"DOCUMENT\",\"value\":\"forecast\""));
+        var question = "{\"employee\":\"hana\",\"action\":\"read\",\"resource\":\"handbook\"}";
+        assertTrue(!send("POST", simulation + "/decisions", "hana", question).body().toString().contains("Forecast"), "own decision");
+        assertTrue(!send("POST", simulation + "/decisions", "hana", "{\"employee\":\"hana\",\"action\":\"edit_people\"}").body().toString().contains("Forecast"), "own right");
+        assertTrue(!send("GET", simulation + "/access", "hana", null).body().toString().contains("Forecast"), "refusal");
+        assertTrue(!preview("hana", person("henry", "Henry", "sales", "{}")).body().toString().contains("Forecast"), "refused change");
+        // Someone who can see it, and someone who may inspect access, still get the whole explanation.
+        assertTrue(send("POST", simulation + "/decisions", "omar", question.replace("hana", "omar")).body().toString().contains("Forecast"));
+        assertTrue(send("POST", simulation + "/decisions", "bob", question).body().toString().contains("Forecast"));
+    }
+
+    /** Step 27. The map answers like the documents screen, and shows nothing that the person cannot see there. */
+    @Test
+    void theMapShowsOnlyWhatThePersonMaySee() throws Exception {
+        for (var person : List.of("bob", "sally", "omar", "hana", "henry", "maya")) {
+            var own = send("GET", simulation + "/map/" + person, person, null).body();
+            var documents = send("GET", simulation + "/documents", person, null).body();
+            assertEquals(documents.size(), own.get("documents").size());
+            for (int i = 0; i < documents.size(); i++) for (var field : List.of("id", "name", "access"))
+                assertEquals(documents.get(i).get(field), own.get("documents").get(i).get(field));
+            assertEquals(!person.equals("bob"), own.get("hidden").isNull());
+            // Being inspected changes nothing except for the number of hidden documents.
+            var inspected = send("GET", simulation + "/map/" + person, "bob", null).body();
+            assertEquals(own.get("documents"), inspected.get("documents"));
+            assertEquals(8 - documents.size(), inspected.get("hidden").intValue());
+            if (!person.equals("hana")) expect(403, "GET", "/map/" + person, "hana", null);
+        }
+        expect(403, "GET", "/map/nobody", "sally", null);
+        expect(400, "GET", "/map/nobody", "bob", null);
+        expect(400, "GET", "/map/nobody", "nobody", null);
+
+        // One policy about a document she sees and one she does not. She learns about the line and not the name.
+        expectChange(204, "bob", policy("both", """
+                {"name": "Handbook and Sales Forecast", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "in", "right": {"value": ["handbook", "forecast"]}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "maya"}}}"""));
+        expectChange(204, "bob", policy("both-required", """
+                {"name": "Banana Plan needs Sales Forecast", "kind": "requirement", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "in", "right": {"value": ["banana-plan", "forecast"]}},
+                 "condition": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "discover"}}}"""));
+        for (var person : List.of("sally", "maya")) {
+            var map = send("GET", simulation + "/map/" + person, person, null).body().toString();
+            if (person.equals("sally")) {
+                assertTrue(!map.contains("Forecast") && map.contains("hidden from you"), map);
+                var asked = preview("sally", reading("request_access", null, "banana-plan")).body().toString();
+                assertTrue(!asked.contains("Forecast") && asked.contains("hidden from you"), asked);
+                expectChange(204, "sally", reading("request_access", null, "banana-plan"));
+                assertTrue(!send("GET", simulation + "/documents", "sally", null).body().toString().contains("Forecast"));
+                assertTrue(!send("GET", simulation + "/administration", "sally", null).body().toString().contains("Forecast"));
+            } else assertTrue(map.contains("Handbook and Sales Forecast"), map);
+            assertTrue(send("GET", simulation + "/map/" + person, "bob", null).body().toString().contains("Sales Forecast"));
+        }
+    }
+
     @Test
     void previewShowsTheEffectsAndSavesNothing() throws Exception {
         var shown = preview("bob", move("backend", "operations")).body();

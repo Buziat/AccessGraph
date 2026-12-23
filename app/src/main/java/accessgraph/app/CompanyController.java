@@ -28,6 +28,7 @@ import tools.jackson.databind.JsonNode;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.AuthorizationEngine.Result;
+import accessgraph.company.AccessMap;
 import accessgraph.company.AccessReport;
 import accessgraph.company.AttributeDefinition;
 import accessgraph.company.Change;
@@ -56,8 +57,6 @@ public class CompanyController {
     public record ChartPerson(String id, String name, Set<String> departments, Set<String> projects, List<ChartRole> roles) {}
     /** Counts only the policies that are switched on. */
     public record Chart(Map<String, Department> departments, Map<String, Project> projects, List<ChartPerson> people, int documents, int policies) {}
-    /** The project is the one to act for, or null. A refused action names one so that its explanation is specific. */
-    public record Access(String action, boolean allowed, String project) {}
     /** The request is the one this person made to read it and nobody has answered yet, or null. */
     public record Document(String id, String name, String type, String sensitivity, List<Access> access, PendingView request) {}
     /** An exception in effect, with the required rules it goes past. */
@@ -325,10 +324,7 @@ public class CompanyController {
         var documents = new ArrayList<Document>();
         new TreeMap<>(company.resources()).forEach((id, resource) -> {
             if (!company.canSee(actor, id, LocalDate.now())) return;
-            var access = Company.DOCUMENT_USES.stream().map(action -> company.allowed(actor, action, id, LocalDate.now())
-                    .map(request -> new Access(action, true, request.project().orElse(null)))
-                    .orElseGet(() -> new Access(action, false, resource.projects().stream().sorted().findFirst().orElse(null)))).toList();
-            documents.add(new Document(id, resource.name(), resource.type(), resource.sensitivity(), access,
+            documents.add(new Document(id, resource.name(), resource.type(), resource.sensitivity(), company.uses(actor, id, LocalDate.now()),
                     company.request(actor, new Reading(actor, id)).map(r -> view(company, actor, r, LocalDate.now())).orElse(null)));
         });
         return documents;
@@ -345,10 +341,19 @@ public class CompanyController {
         else if (question.resource() != null && !company.canSee(actor, question.resource(), LocalDate.now())
                 && !company.mayAdminister(actor, "inspect_access", LocalDate.now()))
             throw new IllegalArgumentException("Unknown id " + question.resource());
-        return company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
+        var result = company.decide(new Request(question.employee(), question.action(), Optional.ofNullable(question.resource()),
                 Optional.ofNullable(question.project()), Optional.ofNullable(question.role()),
                 Optional.<Ask>ofNullable(question.place()).or(() -> Optional.ofNullable(question.assignment())),
                 Optional.ofNullable(question.fact()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
+        return company.explained(result, actor, LocalDate.now());
+    }
+
+    /** The links from a person to each document they can see. Everyone can see their own. Seeing someone else's needs permission. */
+    @GetMapping("/{simulation}/map/{employee}")
+    AccessMap map(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @PathVariable String employee) {
+        var company = store.load(simulation);
+        if (!employee.equals(actor)) CompanyService.require(company, actor, "inspect_access");
+        return AccessMap.of(company, employee, actor, LocalDate.now());
     }
 
     /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
@@ -374,7 +379,7 @@ public class CompanyController {
         var requests = company.pending().stream().map(r -> view(company, actor, r, today)).filter(r -> r.canApprove() || r.canTakeBack())
                 .sorted(Comparator.comparing(PendingView::steppingIn).thenComparing(PendingView::text).thenComparing(PendingView::employee)).toList();
         // Someone who only answers requests needs none of the lists that fill the forms.
-        var exceptions = exceptions(company).stream().filter(e -> company.oversees(actor, e.document(), today)).toList();
+        var exceptions = exceptions(company, actor, today).stream().filter(e -> company.oversees(actor, e.document(), today)).toList();
         if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES).containsAll(allowed)) return new Administration(Map.of(), Map.of(), Map.of(), Map.of(),
                 null, null, List.of(), List.of(), null, null, List.of(), List.of(), requests, exceptions);
         boolean policies = allowed.contains("edit_policies");
@@ -390,10 +395,10 @@ public class CompanyController {
                 company.assignableRoles(actor, today), recordable, requests, exceptions);
     }
 
-    private static List<ExceptionView> exceptions(Company company) {
+    private static List<ExceptionView> exceptions(Company company, String actor, LocalDate date) {
         var found = new ArrayList<ExceptionView>();
         new TreeMap<>(company.employees()).forEach((id, person) -> new TreeMap<>(person.exceptions()).forEach((document, rules) ->
-                found.add(new ExceptionView(id, person.name(), document, company.resources().get(document).name(), company.ruleNames(rules)))));
+                found.add(new ExceptionView(id, person.name(), document, company.resources().get(document).name(), company.ruleNames(rules, actor, date)))));
         return found;
     }
 
@@ -405,7 +410,7 @@ public class CompanyController {
         var reading = request.ask() instanceof Reading r ? r : null;
         return new PendingView(request.employee(), role == null ? null : role.role(), role != null ? role.type() : place != null ? place.type() : null,
                 role != null ? role.scope().orElse(null) : place != null ? place.id() : null, reading == null ? null : reading.document(),
-                reading == null ? List.of() : company.ruleNames(company.obstacles(reading, date)), company.describe(request), company.employees().get(request.requestedBy()).name(),
+                reading == null ? List.of() : company.ruleNames(company.obstacles(reading, date), actor, date), company.describe(request), company.employees().get(request.requestedBy()).name(),
                 approvers.stream().map(id -> company.employees().get(id).name()).toList(), canApprove,
                 canApprove && !approvers.isEmpty() && !approvers.contains(actor), request.requestedBy().equals(actor));
     }

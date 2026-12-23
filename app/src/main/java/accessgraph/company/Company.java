@@ -285,8 +285,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
         return new Result(isProtected ? Decision.PERMIT : result.decision(), trace);
     }
 
-    public Facts facts(Request request) {
-        var employee = find(employees, request.employee());
+    public Facts facts(Request request) { return facts(request, find(employees, request.employee())); }
+
+    /** The facts as they would be if the person's record said this. */
+    Facts facts(Request request, Employee employee) {
         boolean forDocument = DOCUMENT_ACTIONS.contains(request.action());
         if (!forDocument && !ADMINISTRATIVE_ACTIONS.contains(request.action()))
             throw new IllegalArgumentException("Unknown action " + request.action());
@@ -381,6 +383,22 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
                         find(resources, resource).projects().stream().sorted().map(Optional::of))
                 .map(project -> new Request(employee, action, Optional.of(resource), project, date))
                 .filter(request -> decide(request, Mode.STANDARD).decision() == Decision.PERMIT).findFirst();
+    }
+
+    /** Whether someone may do this with a document. The project is the one to act for, or null. */
+    public record Access(String action, boolean allowed, String project) {}
+
+    /** What this person can do with a document. A refusal names a project so that its explanation is specific. */
+    public List<Access> uses(String employee, String resource, LocalDate date) {
+        return DOCUMENT_USES.stream().map(action -> allowed(employee, action, resource, date)
+                .map(request -> new Access(action, true, request.project().orElse(null)))
+                .orElseGet(() -> new Access(action, false, find(resources, resource).projects().stream().sorted().findFirst().orElse(null)))).toList();
+    }
+
+    /** The documents this person may know about. Someone who may inspect access may know about all of them. */
+    Set<String> known(String employee, LocalDate date) {
+        return mayAdminister(employee, "inspect_access", date) ? resources.keySet()
+                : resources.keySet().stream().filter(id -> canSee(employee, id, date)).collect(Collectors.toSet());
     }
 
     /** Anyone who can use a document can see it, even if no policy mentions discovering it. */
@@ -479,7 +497,35 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     String past(Set<String> ids) { return ids.isEmpty() ? "" : ", past “" + String.join("” and “", ruleNames(ids)) + "”"; }
 
     /** The names of these rules, in the order in which they are checked. */
-    public List<String> ruleNames(Set<String> ids) { return rules.stream().filter(r -> ids.contains(r.id())).map(Rule::name).toList(); }
+    private List<String> ruleNames(Set<String> ids) { return rules.stream().filter(r -> ids.contains(r.id())).map(Rule::name).toList(); }
+
+    /** The same names as this person may know them. */
+    public List<String> ruleNames(Set<String> ids, String viewer, LocalDate date) {
+        return rules.stream().filter(r -> ids.contains(r.id())).map(r -> nameFor(r, viewer, date)).toList();
+    }
+
+    /**
+     * An explanation as this person may see it. A policy's name can contain a document that is hidden from them. Such a
+     * policy is left out if it does not apply, and otherwise loses its name.
+     */
+    public Result explained(Result result, String viewer, LocalDate date) { return explained(result, unknownNames(viewer, date)); }
+
+    static Result explained(Result result, Map<String, String> unknown) {
+        return new Result(result.decision(), result.trace().stream()
+                .filter(c -> c.outcome() != Outcome.NOT_APPLICABLE || !unknown.containsKey(c.name()))
+                .map(c -> new Check(unknown.getOrDefault(c.name(), c.name()), c.kind(), c.outcome())).toList());
+    }
+
+    /** The names of policies that this person may not know, each with what they see instead. */
+    Map<String, String> unknownNames(String viewer, LocalDate date) {
+        var known = known(viewer, date);
+        var unknown = new HashMap<String, String>();
+        for (var rule : rules) {
+            var name = PolicyText.of(rule, this, known).name();
+            if (!name.equals(rule.name())) unknown.put(rule.name(), name);
+        }
+        return unknown;
+    }
 
     private List<String> departmentsOver(Place place) {
         if (place.type() == ScopeType.DEPARTMENT) return path(departments, place.id());
@@ -736,8 +782,7 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
 
     /** The policy's name as this person may know it. The name can contain a document that is hidden from them. */
     String nameFor(Rule rule, String employee, LocalDate date) {
-        return PolicyText.of(rule, this, mayAdminister(employee, "inspect_access", date) ? resources.keySet()
-                : resources.keySet().stream().filter(id -> canSee(employee, id, date)).collect(Collectors.toSet())).name();
+        return PolicyText.of(rule, this, known(employee, date)).name();
     }
 
     /** The policies that look at this fact about a person, including the ones that are switched off. */

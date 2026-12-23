@@ -154,7 +154,7 @@ public class CompanyService {
             for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask());
         for (var fact : change.recordedFacts(company)) {
             var result = company.decide(Request.record(actor, fact, today), Mode.EXPLAIN);
-            if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, "record “" + company.attributes().get(fact).label() + "”", result);
+            if (result.decision() != Decision.PERMIT) throw new AccessDenied(actor, "record “" + company.attributes().get(fact).label() + "”", company.explained(result, actor, today));
         }
         if (change instanceof Change.RemoveFact(var fact)) {
             var active = company.rulesUsing(fact).stream().filter(Rule::enabled).map(r -> "“" + company.nameFor(r, actor, today) + "”").toList();
@@ -201,6 +201,6 @@ public class CompanyService {
                     case Place place -> "approve new members of " + company.nameOf(place);
                     case RoleAssignment assignment -> "approve a new " + company.nameOf(assignment);
                     case Reading reading -> "answer for this document";
-                })).orElse(action.replace('_', ' ')), result);
+                })).orElse(action.replace('_', ' ')), company.explained(result, actor, LocalDate.now()));
     }
 }

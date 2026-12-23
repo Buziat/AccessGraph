@@ -30,6 +30,31 @@ export type Outcome = 'PASSED' | 'FAILED' | 'UNKNOWN_TARGET' | 'UNKNOWN_CONDITIO
 export type Check = { name: string; kind: 'REQUIREMENT' | 'GRANT'; outcome: Outcome };
 export type Result = { decision: 'PERMIT' | 'DENY'; trace: Check[] };
 
+/** Something a person holds that can lead to a document. */
+export type Connection = { id: string; type: 'DEPARTMENT' | 'PROJECT' | 'ROLE' | 'EXCEPTION'; name: string };
+/** One policy that leads to a document. */
+export type Route = {
+  action: 'discover' | 'read' | 'approve';
+  policy: string;
+  /** The connection it depends on, or null when it needs none. */
+  via: string | null;
+  /** Other connections it needs as well, by name. */
+  with: string[];
+  relation: string | null;
+  allowed: boolean;
+  /** Refused by these required rules or, when allowed, these are the ones that an exception goes past. */
+  rules: Check[];
+};
+export type MapDocument = { id: string; name: string; type: string; sensitivity: string; access: Access[]; routes: Route[] };
+export type AccessMap = {
+  employee: string;
+  name: string;
+  connections: Connection[];
+  documents: MapDocument[];
+  /** How many documents this person cannot see, or null when the viewer may not know. */
+  hidden: number | null;
+};
+
 export type ScopeType = 'COMPANY' | 'DEPARTMENT' | 'PROJECT';
 export type RoleAssignment = { role: string; type: ScopeType; scope: string | null };
 export type OwnerType = 'DEPARTMENT' | 'PROJECT' | 'EMPLOYEE';
@@ -255,9 +280,10 @@ export const previewChange = (id: string, viewAs: string, change: Change) =>
   send<Preview>('POST', `/${id}/changes/preview`, viewAs, change);
 export const confirmChange = (id: string, viewAs: string, change: Change, token: string) =>
   send<void>('POST', `/${id}/changes`, viewAs, { change, token });
-export const explain = (id: string, viewAs: string, document: string, access: Access) =>
+export const getMap = (id: string, viewAs: string, employee: string) => send<AccessMap>('GET', `/${id}/map/${employee}`, viewAs);
+export const explain = (id: string, viewAs: string, employee: string, document: string, access: Access) =>
   send<Result>('POST', `/${id}/decisions`, viewAs, {
-    employee: viewAs,
+    employee,
     action: access.action,
     resource: document,
     project: access.project,

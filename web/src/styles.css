@@ -152,6 +152,51 @@ td.closed { color: var(--quiet); }
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
 .filters label { display: flex; align-items: center; gap: 0.5rem; }
 
+main.map { display: block; }
+main.map > section + section { margin-top: 1.25rem; }
+.map .filters { margin-bottom: 0.5rem; }
+.drawing { position: relative; margin: 0.5rem 0; }
+.drawing svg { display: block; width: 100%; min-width: 52rem; max-width: 66.5rem; margin: 0 auto; }
+.line { fill: none; stroke: var(--quiet); stroke-width: 2; }
+.line.allow { stroke: var(--good); }
+.line.block { stroke: var(--bad); stroke-dasharray: 8 5; }
+.line.see { stroke-dasharray: 2 5; }
+.line.none { stroke: var(--line); }
+/* Much wider than the line, so that it is easy to point at. */
+.reach { fill: none; stroke: transparent; stroke-width: 16; }
+.edge { outline: none; }
+.edge:hover .line, .edge:focus-visible .line { stroke-width: 4; }
+.drawing .box { cursor: pointer; }
+.drawing .box rect { fill: var(--card); stroke: var(--quiet); }
+.drawing .box text { fill: var(--text); font-size: 13.5px; font-weight: 600; text-anchor: middle; }
+.drawing .box .small { fill: var(--quiet); font-size: 11.5px; font-weight: normal; }
+.drawing .connection rect { stroke: var(--accent); }
+.drawing .locked rect { stroke-dasharray: 5 4; }
+.drawing .person rect { fill: var(--accent); stroke: var(--accent); }
+.drawing .person text, .drawing .person .small { fill: var(--card); }
+.drawing .box:hover rect, .drawing .box[aria-pressed='true'] rect { stroke: var(--accent); stroke-width: 3; }
+.tip {
+  position: absolute;
+  z-index: 1;
+  width: 18rem;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  font-size: 0.875rem;
+  /* Never under the pointer, or it would hide the line it explains. */
+  pointer-events: none;
+  transform: translate(-50%, 1rem);
+}
+.tip.above { transform: translate(-50%, calc(-100% - 1rem)); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; font-size: 0.875rem; }
+.legend li { display: flex; align-items: center; gap: 0.5rem; }
+.routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; }
+.decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: 1.25rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.decisions article + article { margin-top: 0; padding-top: 0; border-top: none; }
+
 dialog {
   width: min(34rem, calc(100vw - 2rem));
   max-height: calc(100vh - 4rem);

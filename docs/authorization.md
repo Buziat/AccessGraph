@@ -255,6 +255,26 @@ The accepted cost is work. Someone has to choose recorders for every fact and ke
 - **A choice stays while someone has it on record or a policy names it.**
 - **Removing a fact never changes access to a document.** An active policy that uses the fact blocks the removal and is named. Once it is off, the fact, every record of it and the policy go together, and the preview says so. That takes the right to edit policies as well.
 
+## 16. The map shows every way to a document
+
+**Step 27 decision.** A map puts one person in the middle, with lines through what they hold to each document they can see. Pointing at a line says why it allows or refuses something. Selecting a box hides everything except the paths to it.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Show only the map | With many documents, one path is hard to follow. |
+| Show only the path to one document | It answers one question at a time and never shows the whole of someone’s access. |
+
+The accepted cost is work and crowding. This is the largest screen, it has to agree with every decision, and it gets tall for someone who can see dozens of documents.
+
+- **The map asks the engine and does not interpret policies.** To find out what a policy depends on, it asks the same policy about the same person with only one connection left. A policy that still matches gets a line from that connection. New kinds of policies therefore need no change here.
+- **A line that would work is shown as refused.** When a policy matches and a required rule refuses, the line is red and dashed, and names the rule. It says separately when information is missing.
+- **Several connections together.** If no single connection is enough, each one that matters gets a line that names the others. If a single one is enough, longer combinations are left out.
+- **What is recorded about a person is not a connection.** A policy that depends only on training gets a line straight from the person, like a public document.
+- **A role that leads nowhere stays on the map.** It shows that holding a role gives nothing by itself.
+- **Everyone sees their own map.** Seeing someone else’s takes the right to inspect access. Only then does the map say how many documents are hidden.
+
+**Explanations do not name hidden documents.** An explanation lists every policy, including those that do not apply, and a policy’s name can contain a document. Until this step, that could reveal a hidden document’s name. Such a policy is now left out of the explanation if it does not apply, and loses its name if it does. This recognizes policies whose logic names the document. A name that someone typed for an unrelated policy is not checked.
+
 ## Acceptance examples
 
 These are acceptance targets. The Java tests now cover decision logic, hierarchy, persistence and the API. The interface shows decisions, changes and the history. Use the same input and policy snapshot in both modes.

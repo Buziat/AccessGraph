@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import * as api from './api';
+import { AccessMap } from './AccessMap';
 import { Admin, Confirm, type Proposal } from './Admin';
+import { Decision } from './Decision';
 import { Review } from './Review';
-import type { Check, Doc, Person, Profile, Result } from './api';
+import type { Doc, Person, Profile } from './api';
 import { approval } from './effects';
-import { describe, interpret } from './explain';
 import { Start, type Go, type Section } from './Start';
 
 const ADMINISTRATION: Record<string, string> = {
@@ -25,7 +26,7 @@ const ADMINISTRATION: Record<string, string> = {
 /** Everything one person sees, loaded together so that the page never mixes two people. */
 type View = { viewAs: string; loaded: number; profile: Profile; permissions: string[]; documents: Doc[] };
 
-type Screen = 'Start' | 'Documents' | 'Administration' | 'Review';
+type Screen = 'Start' | 'Documents' | 'Map' | 'Administration' | 'Review';
 
 const canOpen = (doc: Doc) => doc.access.some((a) => a.action === 'read' && a.allowed);
 
@@ -91,7 +92,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
   };
 
   const document = view?.documents.find((d) => d.id === selected);
-  const screens: Screen[] = ['Start', 'Documents'];
+  const screens: Screen[] = ['Start', 'Documents', 'Map'];
   // Inspecting access is not a change, so on its own it opens only the review.
   if (view?.permissions.some((p) => p !== 'inspect_access')) screens.push('Administration');
   if (view?.permissions.includes('inspect_access')) screens.push('Review');
@@ -132,6 +133,15 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
         </p>
       )}
       {view && screen === 'Start' && <Start simulation={simulation} loaded={view.loaded} onGo={go} />}
+      {view && screen === 'Map' && (
+        <AccessMap
+          key={view.viewAs}
+          loaded={view.loaded}
+          simulation={simulation}
+          viewAs={view.viewAs}
+          people={view.permissions.includes('inspect_access') ? people : []}
+        />
+      )}
       {view && screen === 'Administration' && (
         <Admin
           key={view.viewAs}
@@ -186,6 +196,7 @@ export function App({ simulation, people: initial }: { simulation: string; peopl
                   key={`${view.viewAs} ${document.id} ${access.action} ${version}`}
                   simulation={simulation}
                   viewAs={view.viewAs}
+                  employee={view.viewAs}
                   name={view.profile.name}
                   document={document.id}
                   access={access}
@@ -277,70 +288,4 @@ function format(value: unknown): string {
   if (value === null) return 'No record';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   return Array.isArray(value) ? value.map(format).join(', ') || 'None' : String(value);
-}
-
-type DecisionProps = { simulation: string; viewAs: string; name: string; document: string; access: api.Access };
-
-function Decision({ simulation, viewAs, name, document, access }: DecisionProps) {
-  const [result, setResult] = useState<Result>();
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    let current = true;
-    api.explain(simulation, viewAs, document, access).then(
-      (r) => current && setResult(r),
-      (e: Error) => current && setError(e.message),
-    );
-    return () => {
-      current = false;
-    };
-  }, [simulation, viewAs, document, access]);
-
-  if (error) return <p className="error">{error}</p>;
-  if (!result) return null;
-  const { reason, required, grants, notApplicable } = interpret(name, result);
-  const permitted = result.decision === 'PERMIT';
-  return (
-    <article className={permitted ? 'permit' : 'deny'}>
-      <h3>
-        {permitted ? '✓' : '✕'} {name} {permitted ? 'can' : 'cannot'} {access.action} this
-      </h3>
-      <p>{reason}</p>
-      <Checks title="Required rules" note="All of these must be met." checks={required} />
-      <Checks title="Ways to get access" note="One match is enough." checks={grants} />
-      {notApplicable.length > 0 && (
-        <details>
-          <summary>Policies that do not apply here ({notApplicable.length})</summary>
-          <ul>
-            {notApplicable.map((c) => (
-              <li key={c.name}>{c.name}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </article>
-  );
-}
-
-function Checks({ title, note, checks }: { title: string; note: string; checks: Check[] }) {
-  if (checks.length === 0) return null;
-  return (
-    <>
-      <h4>
-        {title} <span className="detail">{note}</span>
-      </h4>
-      <ul className="checks">
-        {checks.map((check) => {
-          const { symbol, text, tone } = describe(check);
-          return (
-            <li key={check.name} className={tone}>
-              <span aria-hidden="true">{symbol}</span>
-              <span>{check.name}</span>
-              <span className="outcome">{text}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </>
-  );
 }
