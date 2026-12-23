@@ -42,7 +42,7 @@ Editing policies, assigning roles, editing the organization and inspecting other
 **Protected administrator rule (Step 14).** An employee with the administrator role for the whole company can always perform these actions. No policy or requirement can block that, so no change can lock everyone out. The explanation lists the protected rule first and still reports every requirement that failed.
 
 - **At least one administrator.** Removing the last one is refused. The check and the removal happen under one lock, so two administrators cannot both leave at the same moment.
-- **No route to administrator.** A policy can let someone assign roles. Only an administrator can add or remove an administrator.
+- **No route to administrator.** A policy can let someone assign roles or manage people. Only an administrator can add or remove an administrator.
 - **Documents are not included.** An administrator needs a grant to read or approve a document, like anyone else. An administrator could still change a policy to gain access, which the planned audit log should record.
 
 The accepted cost is an exception written in Java that policies cannot switch off. Whoever holds the role is trusted completely. The main alternative was to try each change on a copy and refuse it if nobody could edit policies afterwards. It needs no exception, but every change that affects access must run the check.
@@ -79,9 +79,22 @@ The server enforces this. The only way to change a company is to send back the t
 
 - **Real decisions.** A preview applies the change to a copy and asks the engine about every person, document and action, before and after.
 - **What was shown is what happens.** The token is a fingerprint of the change and its effects. Confirming works out the effects again under the lock. If someone else's change has altered them, nothing is saved and the page shows the new effects. An unrelated change does not get in the way.
-- **Rights to inspect.** A preview names other people and documents. Making a change therefore also needs the right to inspect access. Someone who may assign roles and may not inspect access is refused. This choice needs review before the policy builder makes limited administrators common.
+- **Limited rights.** A preview for someone who may not inspect access is partial. Section 8 describes it.
 
 Two limits apply. A preview covers access today, not what a change makes possible later. Making Henry lead of Hermes changes nothing while his training record is missing, and lets him approve once it is complete. The work also grows with the number of people times documents, so a large company would need a faster method.
+
+## 8. Show limited administrators a partial preview
+
+**Step 17 decision.** Someone may be allowed to make a change without being allowed to inspect everyone's access. Their preview shows only the effects on documents they can already see themselves. It never shows effects on administrative rights. In the sample company, Maya in Human Resources manages people and roles this way.
+
+- **The preview always says that it is partial.** Saying so only when something was left out would reveal that something was.
+- **The token covers only what was shown.** A token for all effects would let someone test guesses about a hidden document against it. It would also change when a hidden effect changed.
+- **The screens load only what is needed.** Hidden documents and policies are not sent to the browser. A hidden document cannot be edited, and trying gives the same answer as for one that does not exist.
+- **New ids are random.** A chosen id could collide with a hidden document and reveal it.
+
+The accepted cost is that a limited administrator can give access without knowing it. Someone with full rights has to notice, which is one purpose of the planned audit log. One small leak remains. Removing a person who owns a document is refused, which tells a limited administrator that the person owns something.
+
+**Open question.** Someone who can assign roles can assign one to themselves. Only the administrator role is protected. Maya could make herself Manager of Engineering, or edit her own departments. This needs a decision.
 
 ## Acceptance examples
 

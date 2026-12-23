@@ -200,6 +200,25 @@ class CompanyStoreTest {
     }
 
     @Test
+    void editsToPeopleAndDocumentsAreSavedExactly() {
+        var henry = sample.employees().get("henry");
+        // Keeps his roles, which this does not save, and replaces everything else.
+        var changed = new Employee("Hank", Set.of("backend", "operations"), Set.of(), henry.roles(), Map.of("training_completed", false));
+        store.savePerson(first, "henry", changed);
+        var added = new Employee("Zed", Set.of(), Set.of("kiwi"), List.of(), Map.of());
+        store.savePerson(first, "zed", added);
+        var plan = new Resource("Plan", "plan", "restricted", OwnerType.EMPLOYEE, "zed", Set.of("banana", "kiwi"));
+        store.saveDocument(first, "api", plan);
+        store.removeDocument(first, "forecast");
+        var expected = sample.savePerson("henry", changed).savePerson("zed", added).saveDocument("api", plan).removeDocument("forecast");
+        assertEquals(expected, load(first));
+        databaseRejects("DELETE FROM users WHERE simulation_id = :s AND user_id = 'zed'");
+        store.removePerson(first, "sally");
+        assertEquals(expected.removePerson("sally"), load(first));
+        assertEquals(sample, load(second));
+    }
+
+    @Test
     void dependenciesFollowEveryEdit() {
         assertEquals(Set.of("training_completed"), dependencies(first, "training"));
         assertEquals(Set.of(), dependencies(first, "restricted"));

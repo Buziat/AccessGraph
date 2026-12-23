@@ -49,8 +49,10 @@ final class PolicyCheck {
             entry("user.roles", Shape.listOf(Shape.record(Map.of("role", TEXT, "scope", TEXT,
                     "scope_type", Shape.oneOf("company", "department", "project"))))),
             entry("resource.id", TEXT),
-            entry("resource.type", TEXT),
-            entry("resource.sensitivity", Shape.oneOf("public", "internal", "restricted")),
+            // Administrative actions concern the company itself.
+            entry("resource.type", Shape.oneOf(Stream.concat(Company.DOCUMENT_TYPES.stream(), Stream.of("company"))
+                    .toArray(String[]::new))),
+            entry("resource.sensitivity", Shape.oneOf(Company.SENSITIVITIES.toArray(String[]::new))),
             entry("resource.owner_type", Shape.oneOf("employee", "department", "project")),
             entry("resource.owner", TEXT),
             entry("resource.owner_departments", Shape.listOf(TEXT)),

@@ -119,7 +119,7 @@ class ApiTest {
 
     @Test
     void theInterfaceFollowsThePerson() throws Exception {
-        assertEquals("[\"assign_roles\",\"edit_organization\",\"edit_policies\",\"inspect_access\"]",
+        assertEquals("[\"assign_roles\",\"edit_documents\",\"edit_organization\",\"edit_people\",\"edit_policies\",\"inspect_access\"]",
                 send("GET", simulation + "/permissions", "bob", null).body().toString());
         assertEquals("[]", send("GET", simulation + "/permissions", "sally", null).body().toString());
         // Empty brackets mean the document is visible and locked. The forecast is missing, not locked.
@@ -130,7 +130,7 @@ class ApiTest {
         assertEquals(List.of("forecast[]", "handbook[read]", "hermes-budget[]", "hermes-plan[]"), documents("henry"));
         // Administering the company does not include reading its documents.
         assertEquals(List.of("handbook[read]"), documents("bob"));
-        assertEquals(5, send("GET", simulation + "/people", null, null).body().size());
+        assertEquals(6, send("GET", simulation + "/people", null, null).body().size());
     }
 
     /** Asking about a hidden document must not reveal that it exists. */
@@ -184,8 +184,8 @@ class ApiTest {
         assertEquals("DENY", decision("sally", "sally", "read", "prototype"));
         assertEquals("403", decision("sally", "omar", "read", "prototype"));
         assertEquals("PERMIT", decision("bob", "omar", "read", "prototype"));
-        expect(403, "GET", "/company", "sally", null);
-        expect(200, "GET", "/company", "bob", null);
+        expect(403, "GET", "/administration", "sally", null);
+        expect(200, "GET", "/administration", "bob", null);
     }
 
     @Test
@@ -267,13 +267,150 @@ class ApiTest {
                  "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "ACTION"}},
                  "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "sally"}}}""";
         expectChange(204, "bob", policy("delegate", delegate.replace("ACTION", "assign_roles")));
-        // A preview shows other people's access, so assigning roles also needs the right to inspect it.
-        expectChange(403, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
-        expectChange(204, "bob", policy("inspect", delegate.replace("ACTION", "inspect_access")));
         expectChange(204, "sally", role("assign_role", "omar", "lead", "project", "kiwi"));
         expectChange(409, "sally", role("assign_role", "sally", "administrator", "company", null));
         expectChange(409, "sally", role("remove_role", "bob", "administrator", "company", null));
-        assertEquals("[\"assign_roles\",\"inspect_access\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+        assertEquals("[\"assign_roles\"]", send("GET", simulation + "/permissions", "sally", null).body().toString());
+    }
+
+    private static String document(String id, String name, String sensitivity) {
+        return "{\"type\":\"save_document\"" + (id == null ? "" : ",\"document\":\"" + id + "\"") + ",\"name\":\"" + name
+                + "\",\"documentType\":\"plan\",\"sensitivity\":\"" + sensitivity
+                + "\",\"ownerType\":\"department\",\"owner\":\"operations\",\"projects\":[]}";
+    }
+
+    private static String person(String id, String name, String department, String attributes) {
+        return "{\"type\":\"save_person\"" + (id == null ? "" : ",\"person\":\"" + id + "\"") + ",\"name\":\"" + name
+                + "\",\"departments\":[\"" + department + "\"],\"projects\":[\"hermes\"],\"attributes\":" + attributes + "}";
+    }
+
+    /** Step 17. Maya may assign roles and may not inspect access. */
+    @Test
+    void partialPreviewRevealsNothingHidden() throws Exception {
+        // Omar would see three hidden documents. Bob is told, and Maya is told only that her preview is partial.
+        var change = role("assign_role", "omar", "manager", "department", "sales");
+        var complete = preview("bob", change).body();
+        assertEquals(3, complete.get("effects").size());
+        assertEquals("false", complete.get("partial").toString());
+        var partial = preview("maya", change).body();
+        assertEquals("[]", partial.get("effects").toString());
+        assertEquals("true", partial.get("partial").toString());
+        // A change with no effects at all looks the same to her.
+        var harmless = preview("maya", role("assign_role", "omar", "contributor", "project", "banana")).body();
+        assertEquals("[]", harmless.get("effects").toString());
+        assertEquals("true", harmless.get("partial").toString());
+
+        // The hidden effects shrink, and neither her token nor her confirmation gives that away.
+        expectChange(204, "bob", "{\"type\":\"remove_document\",\"document\":\"forecast\"}");
+        assertEquals(2, preview("bob", change).body().get("effects").size());
+        assertEquals(partial, preview("maya", change).body());
+        assertEquals(204, confirm("maya", change, partial.get("token").stringValue()).status());
+        // Project Hermes owns the plan, so managing Sales shows it to him and does not open it.
+        assertTrue(documents("omar").contains("hermes-plan[]"));
+
+        // She does see effects on a document that she can see.
+        var hidesHandbook = "{\"type\":\"remove_person\",\"person\":\"hana\"}";
+        var effects = preview("maya", hidesHandbook).body().get("effects");
+        assertEquals(1, effects.size());
+        assertEquals("Employee Handbook", effects.get(0).get("documentName").stringValue());
+    }
+
+    @Test
+    void administrationShowsOnlyWhatIsNeeded() throws Exception {
+        var maya = send("GET", simulation + "/administration", "maya", null).body();
+        assertTrue(maya.get("documents").isNull());
+        assertTrue(maya.get("policies").isNull());
+        assertEquals("[\"sales\"]", maya.get("people").get("henry").get("departments").toString());
+        for (var hidden : List.of("Forecast", "Hermes Plan", "budget-")) assertTrue(!maya.toString().contains(hidden), hidden);
+        assertEquals(8, send("GET", simulation + "/administration", "bob", null).body().get("documents").size());
+
+        expectChange(403, "maya", move("backend", "operations"));
+        expectChange(403, "maya", document(null, "Notes", "public"));
+        expectChange(409, "maya", role("assign_role", "maya", "administrator", "company", null));
+        expectChange(409, "maya", "{\"type\":\"remove_person\",\"person\":\"bob\"}");
+        expectChange(409, "bob", "{\"type\":\"remove_person\",\"person\":\"bob\"}");
+
+        // Bob is protected from her even when he is not the last administrator.
+        expectChange(204, "bob", role("assign_role", "sally", "administrator", "company", null));
+        expectChange(409, "maya", "{\"type\":\"remove_person\",\"person\":\"bob\"}");
+        expectChange(204, "bob", role("remove_role", "sally", "administrator", "company", null));
+
+        // With the right to edit documents, she still cannot tell a hidden document from a missing one.
+        expectChange(204, "bob", policy("documents", """
+                {"name": "HR edits documents", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_documents"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "maya"}}}"""));
+        assertEquals("[handbook]", send("GET", simulation + "/administration", "maya", null).body().get("documents").propertyNames().toString());
+        for (var change : List.of(document("ID", "Mine", "public"), "{\"type\":\"remove_document\",\"document\":\"ID\"}")) {
+            var hidden = preview("maya", change.replace("ID", "forecast"));
+            assertEquals(400, hidden.status());
+            assertEquals(preview("maya", change.replace("ID", "nonsense")).body().toString().replace("nonsense", "forecast"), hidden.body().toString());
+        }
+        expectChange(204, "maya", document("handbook", "Handbook", "public"));
+    }
+
+    /** The prediction from Step 15. An internal document is open to its whole department. */
+    @Test
+    void documentsAreAddedChangedAndRemoved() throws Exception {
+        var added = preview("bob", document(null, "Layoff Plan", "internal")).body().get("effects");
+        assertEquals("[\"discover\"]", added.get(0).get("gained").toString());
+        assertEquals("Maya", added.get(1).get("name").stringValue());
+        assertEquals("[\"discover\",\"read\"]", added.get(1).get("gained").toString());
+        assertEquals(2, added.size());
+        expectChange(204, "bob", document(null, "Layoff Plan", "internal"));
+        var id = documents("maya").stream().filter(d -> d.endsWith("[read]") && !d.startsWith("handbook")).findFirst().orElseThrow().replace("[read]", "");
+        assertEquals("new", added.get(1).get("document").stringValue());
+        assertTrue(id.length() == 36);
+
+        expectChange(204, "bob", document(id, "Layoff Plan", "restricted"));
+        assertTrue(documents("maya").contains(id + "[]"));
+        expectChange(204, "bob", "{\"type\":\"remove_document\",\"document\":\"" + id + "\"}");
+        assertEquals(List.of("handbook[read]"), documents("maya"));
+
+        expectChange(400, "bob", document(null, " ", "internal"));
+        expectChange(400, "bob", document(null, "Plan", "secret"));
+        expectChange(400, "bob", document(null, "Plan", "internal").replace("\"plan\"", "\"plann\""));
+        expectChange(400, "bob", document(null, "Plan", "internal").replace("operations", "missing"));
+        expectChange(400, "bob", document(null, "Plan", "internal").replace("[]", "[null]"));
+    }
+
+    /** The question from Step 16. A role that changes nothing today takes effect once training is recorded. */
+    @Test
+    void trainingUnlocksARoleGivenEarlier() throws Exception {
+        assertEquals("[]", preview("maya", role("assign_role", "henry", "lead", "project", "hermes")).body().get("effects").toString());
+        assertEquals("[]", preview("bob", role("assign_role", "henry", "lead", "project", "hermes")).body().get("effects").toString());
+        expectChange(204, "maya", role("assign_role", "henry", "lead", "project", "hermes"));
+        assertTrue(documents("henry").contains("hermes-plan[]"));
+        expectChange(204, "maya", person("henry", "Henry", "sales", "{\"training_completed\":true}"));
+        assertTrue(documents("henry").contains("hermes-plan[read, approve]"));
+        assertTrue(documents("henry").contains("hermes-budget[read, approve]"));
+    }
+
+    @Test
+    void peopleAreAddedChangedAndRemoved() throws Exception {
+        expectChange(204, "maya", person(null, "Zoë", "sales", "{\"training_completed\":true}"));
+        String id = null;
+        for (var p : send("GET", simulation + "/people", null, null).body())
+            if (p.get("name").stringValue().equals("Zoë")) id = p.get("id").stringValue();
+        assertEquals(List.of("forecast[read]", "handbook[read]", "hermes-budget[]", "hermes-plan[read]"), documents(id));
+
+        // Bob is an administrator. Editing his other details keeps his roles.
+        expectChange(204, "maya", person("bob", "Robert", "sales", "{}"));
+        assertEquals("[{\"role\":\"Administrator\",\"scope\":null}]", send("GET", simulation + "/profile", "bob", null).body().get("roles").toString());
+
+        // A person who owns a document cannot disappear and leave it without an owner.
+        expectChange(204, "bob", document("handbook", "Handbook", "public").replace("department\",\"owner\":\"operations", "employee\",\"owner\":\"" + id));
+        expectChange(409, "maya", "{\"type\":\"remove_person\",\"person\":\"" + id + "\"}");
+        expectChange(204, "bob", document("handbook", "Handbook", "public"));
+        expectChange(204, "maya", "{\"type\":\"remove_person\",\"person\":\"" + id + "\"}");
+        expect(400, "GET", "/documents", id, null);
+
+        expectChange(400, "maya", person("nobody", "New", "sales", "{}"));
+        expectChange(400, "maya", person(null, "New", "missing", "{}"));
+        expectChange(400, "maya", person(null, "New", "sales", "{\"training_completed\":\"yes\"}"));
+        expectChange(400, "maya", person(null, "New", "sales", "{\"training_completed\":null}"));
+        expectChange(400, "maya", person(null, "New", "sales", "{\"salary\":1}"));
+        expectChange(400, "maya", person(null, "New", "sales", "[]"));
     }
 
     @Test
@@ -291,7 +428,7 @@ class ApiTest {
         var promoted = preview("bob", role("assign_role", "hana", "administrator", "company", null)).body().get("effects");
         assertEquals(1, promoted.size());
         assertTrue(promoted.get(0).get("document").isNull());
-        assertEquals(4, promoted.get(0).get("gained").size());
+        assertEquals(6, promoted.get(0).get("gained").size());
 
         // Switching off a policy keeps the rest of it, and switching it on again restores the original effects.
         expectChange(204, "bob", "{\"type\":\"enable_policy\",\"policy\":\"restricted\",\"enabled\":false}");

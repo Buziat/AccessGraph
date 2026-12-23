@@ -34,7 +34,10 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
     public static final List<String> DOCUMENT_USES = List.of("read", "approve");
     public static final Set<String> DOCUMENT_ACTIONS = Set.of(DISCOVER, "read", "approve");
     public static final Set<String> ADMINISTRATIVE_ACTIONS =
-            Set.of("edit_policies", "assign_roles", "edit_organization", "inspect_access");
+            Set.of("edit_policies", "assign_roles", "edit_organization", "edit_people", "edit_documents", "inspect_access");
+    /** Fixed lists, so a misspelled type cannot slip past a requirement that names it. */
+    public static final List<String> DOCUMENT_TYPES = List.of("budget", "design", "manual", "plan", "report");
+    public static final List<String> SENSITIVITIES = List.of("public", "internal", "restricted");
     /** The role that the protected rule recognizes. It counts only when it applies to the whole company. */
     public static final String ADMINISTRATOR = "administrator";
 
@@ -111,6 +114,8 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
             }
         }
         for (var resource : resources.values()) {
+            if (!DOCUMENT_TYPES.contains(resource.type())) throw new IllegalArgumentException("Unknown document type " + resource.type());
+            if (!SENSITIVITIES.contains(resource.sensitivity())) throw new IllegalArgumentException("Unknown sensitivity " + resource.sensitivity());
             switch (resource.ownerType()) {
                 case EMPLOYEE -> find(employees, resource.owner());
                 case DEPARTMENT -> find(departments, resource.owner());
@@ -243,9 +248,37 @@ public record Company(Map<String, Department> departments, Map<String, Project> 
 
     private Company withRoles(String id, List<RoleAssignment> assigned) {
         var before = find(employees, id);
+        return savePerson(id, new Employee(before.name(), before.departments(), before.projects(), assigned, before.custom()));
+    }
+
+    /** Adds the person, or replaces the one with this id. */
+    public Company savePerson(String id, Employee person) {
         var changed = new HashMap<>(employees);
-        changed.put(id, new Employee(before.name(), before.departments(), before.projects(), assigned, before.custom()));
+        changed.put(id, person);
         return new Company(departments, projects, roles, attributes, changed, resources, rules);
+    }
+
+    public Company removePerson(String id) {
+        find(employees, id);
+        if (resources.values().stream().anyMatch(r -> r.ownerType() == OwnerType.EMPLOYEE && r.owner().equals(id)))
+            throw new IllegalStateException("This person owns a document. Give it another owner first");
+        var changed = new HashMap<>(employees);
+        changed.remove(id);
+        return new Company(departments, projects, roles, attributes, changed, resources, rules);
+    }
+
+    /** Adds the document, or replaces the one with this id. */
+    public Company saveDocument(String id, Resource document) {
+        var changed = new HashMap<>(resources);
+        changed.put(id, document);
+        return new Company(departments, projects, roles, attributes, employees, changed, rules);
+    }
+
+    public Company removeDocument(String id) {
+        find(resources, id);
+        var changed = new HashMap<>(resources);
+        changed.remove(id);
+        return new Company(departments, projects, roles, attributes, employees, changed, rules);
     }
 
     /** Replaces the policy with the same id in place, or adds a new one at the end. */

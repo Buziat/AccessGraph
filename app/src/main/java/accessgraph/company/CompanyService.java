@@ -68,27 +68,36 @@ public class CompanyService {
             case Change.RemoveRole remove -> store.removeRole(simulation, remove.employee(), remove.role());
             case Change.SavePolicy save -> store.savePolicy(simulation, save.rule());
             case Change.EnablePolicy enable -> store.savePolicy(simulation, enable.changed(company));
+            case Change.SavePerson save -> store.savePerson(simulation, save.person().orElseGet(CompanyService::newId), save.changed(company));
+            case Change.RemovePerson remove -> store.removePerson(simulation, remove.person());
+            case Change.SaveDocument save -> store.saveDocument(simulation, save.document().orElseGet(CompanyService::newId), save.changed());
+            case Change.RemoveDocument remove -> store.removeDocument(simulation, remove.removed());
         }
     }
 
-    /**
-     * Checks everything about a change and works out its effects. A preview describes other people's access,
-     * so it needs the right to inspect access as well as the right to make the change.
-     */
+    private static String newId() { return UUID.randomUUID().toString(); }
+
+    /** Checks everything about a change and works out its effects. */
     private static Preview check(Company company, String actor, Change change) {
+        var today = LocalDate.now();
         require(company, actor, change.action());
-        require(company, actor, "inspect_access");
-        // A policy can let other people assign roles. It must not let them make themselves administrator.
-        var role = switch (change) {
-            case Change.AssignRole assign -> assign.role().role();
-            case Change.RemoveRole remove -> remove.role().role();
-            default -> "";
+        // Someone with limited rights cannot edit a document they cannot see, or learn from the refusal that it exists.
+        change.document().ifPresent(id -> {
+            if (!company.canSee(actor, id, today) && !company.mayAdminister(actor, "inspect_access", today))
+                throw new IllegalArgumentException("Unknown id " + id);
+        });
+        // A policy can delegate roles and people. It must not let anyone create or remove an administrator.
+        boolean concernsAdministrator = switch (change) {
+            case Change.AssignRole assign -> assign.role().role().equals(Company.ADMINISTRATOR);
+            case Change.RemoveRole remove -> remove.role().role().equals(Company.ADMINISTRATOR);
+            case Change.RemovePerson remove -> company.isAdministrator(remove.person());
+            default -> false;
         };
-        if (role.equals(Company.ADMINISTRATOR) && !company.isAdministrator(actor))
+        if (concernsAdministrator && !company.isAdministrator(actor))
             throw new IllegalStateException("Only an administrator can add or remove an administrator");
         var after = change.applyTo(company);
         if (!after.hasAdministrator()) throw new IllegalStateException("The company needs at least one administrator");
-        return Preview.of(change, company, after, LocalDate.now());
+        return Preview.of(change, company, after, actor, today);
     }
 
     /** Throws unless a policy or the protected administrator rule allows the action. */

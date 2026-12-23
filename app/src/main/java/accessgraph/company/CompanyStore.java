@@ -2,7 +2,6 @@ package accessgraph.company;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,8 +17,6 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.company.AttributeDefinition.Type;
 import accessgraph.company.Company.*;
@@ -27,7 +24,6 @@ import accessgraph.company.Company.*;
 /** Saves and loads one simulation's company, including its policies. */
 @Repository
 public class CompanyStore {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final JdbcClient db;
 
     CompanyStore(JdbcClient db) { this.db = db; }
@@ -58,19 +54,10 @@ public class CompanyStore {
                 "item_type", a.itemType().map(t -> t.name().toLowerCase()).orElse(null),
                 "options", a.options().toArray(String[]::new))));
         company.employees().forEach((id, e) -> {
-            insert("users", simulation, row("user_id", id, "display_name", e.name(), "attributes", toJson(e.custom())));
-            for (var d : e.departments()) insert("user_departments", simulation, row("user_id", id, "department_id", d));
-            for (var p : e.projects()) insert("user_projects", simulation, row("user_id", id, "project_id", p));
+            savePerson(simulation, id, e);
             for (var r : e.roles()) insert("role_assignments", simulation, assignment(id, r));
         });
-        company.resources().forEach((id, r) -> {
-            insert("resources", simulation, row("resource_id", id, "name", r.name(), "resource_type", r.type(),
-                    "sensitivity", r.sensitivity(),
-                    "owner_user_id", r.ownerType() == OwnerType.EMPLOYEE ? r.owner() : null,
-                    "owner_department_id", r.ownerType() == OwnerType.DEPARTMENT ? r.owner() : null,
-                    "owner_project_id", r.ownerType() == OwnerType.PROJECT ? r.owner() : null));
-            for (var p : r.projects()) insert("resource_projects", simulation, row("resource_id", id, "project_id", p));
-        });
+        company.resources().forEach((id, r) -> saveDocument(simulation, id, r));
         for (var rule : company.rules()) savePolicy(simulation, rule);
     }
 
@@ -118,6 +105,54 @@ public class CompanyStore {
                 .param("s", simulation).param("id", rule.id()).update();
         for (var key : dependencies) insert("policy_attribute_dependencies", simulation,
                 row("policy_id", rule.id(), "attribute_key", key));
+    }
+
+    /** Creates or replaces everything about a person except their roles, which are assigned separately. */
+    @Transactional
+    public void savePerson(UUID simulation, String id, Employee person) {
+        db.sql("""
+                INSERT INTO users (simulation_id, user_id, display_name, attributes)
+                VALUES (:s, :id, :name, CAST(:attributes AS jsonb))
+                ON CONFLICT (simulation_id, user_id) DO UPDATE
+                    SET display_name = excluded.display_name, attributes = excluded.attributes
+                """).param("s", simulation).param("id", id).param("name", person.name())
+                .param("attributes", AttributeJson.write(person.custom())).update();
+        replaceLinks(simulation, "user_departments", "user_id", id, "department_id", person.departments());
+        replaceLinks(simulation, "user_projects", "user_id", id, "project_id", person.projects());
+    }
+
+    @Transactional
+    public void removePerson(UUID simulation, String id) {
+        db.sql("DELETE FROM users WHERE simulation_id = :s AND user_id = :id").param("s", simulation).param("id", id).update();
+    }
+
+    @Transactional
+    public void saveDocument(UUID simulation, String id, Resource document) {
+        db.sql("""
+                INSERT INTO resources (simulation_id, resource_id, name, resource_type, sensitivity,
+                    owner_user_id, owner_department_id, owner_project_id)
+                VALUES (:s, :id, :name, :type, :sensitivity, :user, :department, :project)
+                ON CONFLICT (simulation_id, resource_id) DO UPDATE SET name = excluded.name,
+                    resource_type = excluded.resource_type, sensitivity = excluded.sensitivity,
+                    owner_user_id = excluded.owner_user_id, owner_department_id = excluded.owner_department_id,
+                    owner_project_id = excluded.owner_project_id
+                """).param("s", simulation).param("id", id).param("name", document.name())
+                .param("type", document.type()).param("sensitivity", document.sensitivity())
+                .param("user", document.ownerType() == OwnerType.EMPLOYEE ? document.owner() : null)
+                .param("department", document.ownerType() == OwnerType.DEPARTMENT ? document.owner() : null)
+                .param("project", document.ownerType() == OwnerType.PROJECT ? document.owner() : null).update();
+        replaceLinks(simulation, "resource_projects", "resource_id", id, "project_id", document.projects());
+    }
+
+    @Transactional
+    public void removeDocument(UUID simulation, String id) {
+        db.sql("DELETE FROM resources WHERE simulation_id = :s AND resource_id = :id").param("s", simulation).param("id", id).update();
+    }
+
+    private void replaceLinks(UUID simulation, String table, String from, String id, String to, Set<String> targets) {
+        db.sql("DELETE FROM " + table + " WHERE simulation_id = :s AND " + from + " = :id")
+                .param("s", simulation).param("id", id).update();
+        for (var target : targets) insert(table, simulation, row(from, id, to, target));
     }
 
     @Transactional
@@ -185,7 +220,7 @@ public class CompanyStore {
             var id = row.getString("user_id");
             return new Employee(row.getString("display_name"), userDepartments.getOrDefault(id, Set.of()),
                     userProjects.getOrDefault(id, Set.of()), assignments.getOrDefault(id, List.of()),
-                    fromJson(row.getString("attributes"), attributes));
+                    AttributeJson.read(row.getString("attributes"), attributes));
         });
 
         var resourceProjects = links(simulation, "resource_projects", "resource_id", "project_id");
@@ -226,9 +261,8 @@ public class CompanyStore {
         var row = new HashMap<>(values);
         row.put("simulation_id", simulation);
         var columns = List.copyOf(row.keySet());
-        var parameters = columns.stream().map(c -> c.equals("attributes") ? "CAST(:attributes AS jsonb)" : ":" + c).toList();
-        db.sql("INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES ("
-                + String.join(", ", parameters) + ")").params(row).update();
+        db.sql("INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES (:"
+                + String.join(", :", columns) + ")").params(row).update();
     }
 
     /** Unlike Map.of, allows null for an empty column. */
@@ -236,49 +270,6 @@ public class CompanyStore {
         var row = new HashMap<String, Object>();
         for (int i = 0; i < pairs.length; i += 2) row.put((String) pairs[i], pairs[i + 1]);
         return row;
-    }
-
-    private static String toJson(Map<String, Object> custom) {
-        var json = new HashMap<String, Object>();
-        custom.forEach((key, value) -> json.put(key, value instanceof List<?> items
-                ? items.stream().map(CompanyStore::toJsonValue).toList() : toJsonValue(value)));
-        return JSON.writeValueAsString(json);
-    }
-
-    /** JSON has no date type. The attribute's definition turns the text back into a date when loading. */
-    private static Object toJsonValue(Object value) {
-        return value instanceof LocalDate date ? date.toString() : value;
-    }
-
-    private static Map<String, Object> fromJson(String json, Map<String, AttributeDefinition> attributes) {
-        var custom = new HashMap<String, Object>();
-        for (var entry : JSON.readTree(json).properties()) {
-            var definition = attributes.get(entry.getKey());
-            if (definition == null) throw new IllegalArgumentException("Undefined attribute " + entry.getKey());
-            custom.put(entry.getKey(), fromJson(entry.getValue(), definition.type(), definition));
-        }
-        return custom;
-    }
-
-    private static Object fromJson(JsonNode node, Type type, AttributeDefinition definition) {
-        boolean matches = switch (type) {
-            case BOOLEAN -> node.isBoolean();
-            case NUMBER -> node.isNumber();
-            case STRING, DATE, ENUMERATION -> node.isString();
-            case LIST -> node.isArray();
-        };
-        if (!matches) throw new IllegalArgumentException(definition.label() + " is not stored as " + type);
-        return switch (type) {
-            case BOOLEAN -> node.booleanValue();
-            case NUMBER -> node.decimalValue();
-            case STRING, ENUMERATION -> node.stringValue();
-            case DATE -> LocalDate.parse(node.stringValue());
-            case LIST -> {
-                var items = new ArrayList<Object>();
-                for (var item : node) items.add(fromJson(item, definition.itemType().orElseThrow(), definition));
-                yield items;
-            }
-        };
     }
 
     private static Type type(String stored) { return Type.valueOf(stored.toUpperCase()); }

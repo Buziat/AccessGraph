@@ -34,7 +34,7 @@ header {
 }
 header label { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
 
-select, button {
+select, button, input:not([type='checkbox']) {
   font: inherit;
   color: inherit;
   background: var(--card);
@@ -104,11 +104,16 @@ details ul { padding: 0.25rem 0 0 1rem; }
 nav { display: flex; gap: 0.5rem; }
 nav button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
-main.admin { grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); }
+main.admin { display: block; columns: 21rem; column-gap: 1.25rem; }
+main.admin > section { break-inside: avoid; margin-bottom: 1.25rem; }
 .admin h3 { margin-top: 0.75rem; }
-.admin label { display: grid; grid-template-columns: 4rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
+.admin label { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .admin form { display: grid; gap: 0.5rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-.admin form button { justify-self: end; }
+.admin form > button { justify-self: end; }
+.admin form .actions { margin-top: 0.25rem; }
+.admin fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.5rem; margin: 0; padding: 0.35rem 0.75rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; }
+.admin legend { padding: 0 0.25rem; }
+.admin label.choice { grid-template-columns: auto 1fr; font-size: 0.9rem; }
 .tree .tree { margin-left: 0.5rem; padding-left: 1rem; border-left: 1px solid var(--line); }
 .rows { margin-top: 0.25rem; }
 .rows li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.35rem 0; }

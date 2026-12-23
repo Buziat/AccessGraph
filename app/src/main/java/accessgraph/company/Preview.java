@@ -7,29 +7,47 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
  * Who would gain or lose access. The token identifies this change with exactly these effects. Confirming
  * sends it back, so a confirmation cannot apply to effects that nobody was shown.
+ *
+ * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
+ * whether or not anything was left out, because marking only some of them would reveal that something is hidden.
  */
-public record Preview(List<Effect> effects, String token) {
+public record Preview(List<Effect> effects, boolean partial, String token) {
     /** The document is null when the effect concerns administering the company. */
     public record Effect(String employee, String name, String document, String documentName,
                          List<String> gained, List<String> lost) {}
 
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
-    static Preview of(Change change, Company before, Company after, LocalDate date) {
+    static Preview of(Change change, Company before, Company after, String actor, LocalDate date) {
+        boolean partial = !before.mayAdminister(actor, "inspect_access", date);
+        var documents = union(before.resources().keySet(), after.resources().keySet());
+        // Uses what the person sees now. Showing what they would see afterwards would reveal it before they confirm.
+        // A document that does not exist yet is the one they are adding.
+        if (partial) documents.removeIf(id -> before.resources().containsKey(id) && !before.canSee(actor, id, date));
+
         var effects = new ArrayList<Effect>();
-        for (var employee : new TreeSet<>(before.employees().keySet())) {
-            var name = before.employees().get(employee).name();
-            compare(effects, employee, name, null, null,
+        for (var employee : union(before.employees().keySet(), after.employees().keySet())) {
+            var name = (after.employees().containsKey(employee) ? after : before).employees().get(employee).name();
+            if (!partial) compare(effects, employee, name, null, null,
                     administration(before, employee, date), administration(after, employee, date));
-            for (var document : new TreeSet<>(before.resources().keySet()))
-                compare(effects, employee, name, document, before.resources().get(document).name(),
+            for (var document : documents)
+                compare(effects, employee, name, document,
+                        (after.resources().containsKey(document) ? after : before).resources().get(document).name(),
                         access(before, employee, document, date), access(after, employee, document, date));
         }
-        return new Preview(List.copyOf(effects), token(change, effects));
+        // The token covers only what is shown. Otherwise someone could test guesses about hidden effects against it.
+        return new Preview(List.copyOf(effects), partial, token(change, effects));
+    }
+
+    private static TreeSet<String> union(Set<String> before, Set<String> after) {
+        var ids = new TreeSet<>(before);
+        ids.addAll(after);
+        return ids;
     }
 
     private static void compare(List<Effect> effects, String employee, String name, String document, String documentName,
@@ -42,12 +60,14 @@ public record Preview(List<Effect> effects, String token) {
 
     private static List<String> access(Company company, String employee, String document, LocalDate date) {
         var access = new ArrayList<String>();
+        if (!company.employees().containsKey(employee) || !company.resources().containsKey(document)) return access;
         if (company.canSee(employee, document, date)) access.add(Company.DISCOVER);
         for (var use : Company.DOCUMENT_USES) if (company.allowed(employee, use, document, date).isPresent()) access.add(use);
         return access;
     }
 
     private static List<String> administration(Company company, String employee, LocalDate date) {
+        if (!company.employees().containsKey(employee)) return List.of();
         return Company.ADMINISTRATIVE_ACTIONS.stream().sorted().filter(a -> company.mayAdminister(employee, a, date)).toList();
     }
 

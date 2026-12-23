@@ -16,18 +16,58 @@ export type Result = { decision: 'PERMIT' | 'DENY'; trace: Check[] };
 
 export type ScopeType = 'COMPANY' | 'DEPARTMENT' | 'PROJECT';
 export type RoleAssignment = { role: string; type: ScopeType; scope: string | null };
-/** Only someone who may inspect access can load this. */
+export type OwnerType = 'DEPARTMENT' | 'PROJECT' | 'EMPLOYEE';
+export type PersonDetails = {
+  name: string;
+  roles: RoleAssignment[] | null;
+  departments: string[] | null;
+  projects: string[] | null;
+  attributes: Record<string, unknown> | null;
+};
+export type DocumentDetails = {
+  name: string;
+  type: string;
+  sensitivity: string;
+  ownerType: OwnerType;
+  owner: string;
+  projects: string[];
+};
+/** The parts of the company that this person needs for administration. A part they may not use is null. */
 export type Company = {
   departments: Record<string, { name: string; parent: string | null }>;
   projects: Record<string, { name: string; department: string | null }>;
   roles: Record<string, string>;
-  employees: Record<string, { name: string; roles: RoleAssignment[] }>;
-  policies: { id: string; name: string; kind: 'REQUIREMENT' | 'GRANT'; enabled: boolean }[];
+  people: Record<string, PersonDetails>;
+  attributes: Record<string, { label: string; type: string }> | null;
+  documents: Record<string, DocumentDetails> | null;
+  documentTypes: string[];
+  sensitivities: string[];
+  policies: { id: string; name: string; kind: 'REQUIREMENT' | 'GRANT'; enabled: boolean }[] | null;
 };
 export type Change =
   | { type: 'move_department'; department: string; parent: string | null }
   | { type: 'assign_role' | 'remove_role'; employee: string; role: string; scopeType: ScopeType; scope: string | null }
-  | { type: 'enable_policy'; policy: string; enabled: boolean };
+  | { type: 'enable_policy'; policy: string; enabled: boolean }
+  | {
+      type: 'save_person';
+      person: string | null;
+      name: string;
+      departments: string[];
+      projects: string[];
+      attributes: Record<string, unknown>;
+    }
+  | { type: 'remove_person'; person: string }
+  | {
+      type: 'save_document';
+      document: string | null;
+      name: string;
+      documentType: string;
+      sensitivity: string;
+      ownerType: OwnerType;
+      owner: string;
+      projects: string[];
+    }
+  | { type: 'remove_document'; document: string };
 /** The document is null when the effect concerns administering the company. */
 export type Effect = {
   employee: string;
@@ -37,7 +77,8 @@ export type Effect = {
   gained: string[];
   lost: string[];
 };
-export type Preview = { effects: Effect[]; token: string };
+/** Partial previews cover only documents that this person can see. */
+export type Preview = { effects: Effect[]; partial: boolean; token: string };
 
 const STORAGE_KEY = 'accessgraph.simulation';
 
@@ -84,13 +125,13 @@ export async function openSimulation(): Promise<{ id: string; people: Person[] }
   return { id: simulation, people: await getPeople(simulation) };
 }
 
-const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);
+export const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);
 
 export const reset = (id: string) => send<void>('POST', `/${id}/reset`);
 export const getProfile = (id: string, viewAs: string) => send<Profile>('GET', `/${id}/profile`, viewAs);
 export const getPermissions = (id: string, viewAs: string) => send<string[]>('GET', `/${id}/permissions`, viewAs);
 export const getDocuments = (id: string, viewAs: string) => send<Doc[]>('GET', `/${id}/documents`, viewAs);
-export const getCompany = (id: string, viewAs: string) => send<Company>('GET', `/${id}/company`, viewAs);
+export const getCompany = (id: string, viewAs: string) => send<Company>('GET', `/${id}/administration`, viewAs);
 export const previewChange = (id: string, viewAs: string, change: Change) =>
   send<Preview>('POST', `/${id}/changes/preview`, viewAs, change);
 export const confirmChange = (id: string, viewAs: string, change: Change, token: string) =>

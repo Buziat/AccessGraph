@@ -2,14 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, Preview, RoleAssignment } from './api';
-import { byPerson } from './effects';
+import { byPerson, summary } from './effects';
+import { byName, type Propose } from './propose';
+import { Documents, People } from './Records';
 
 type Proposal = { title: string; change: Change };
-type Propose = (title: string, change: Change) => void;
 type Props = { simulation: string; viewAs: string; loaded: number; permissions: string[]; onChanged: () => void };
-
-const byName = <T extends { name: string }>(records: Record<string, T>) =>
-  Object.entries(records).sort(([, a], [, b]) => a.name.localeCompare(b.name));
 
 /** The number in loaded goes up after every change, which loads the company again. */
 export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Props) {
@@ -38,7 +36,9 @@ export function Admin({ simulation, viewAs, loaded, permissions, onChanged }: Pr
   return (
     <main className="admin">
       {permissions.includes('edit_organization') && <Departments company={company} propose={propose} />}
+      {permissions.includes('edit_people') && <People company={company} propose={propose} />}
       {permissions.includes('assign_roles') && <Roles company={company} propose={propose} />}
+      {permissions.includes('edit_documents') && <Documents company={company} propose={propose} />}
       {permissions.includes('edit_policies') && <Policies company={company} propose={propose} />}
       {proposal && (
         <Confirm
@@ -124,12 +124,14 @@ function Tree({ company, parent }: { company: Company; parent: string | null }) 
 }
 
 function Roles({ company, propose }: { company: Company; propose: Propose }) {
-  const people = byName(company.employees);
+  const people = byName(company.people);
   const roles = Object.entries(company.roles).sort(([, a], [, b]) => a.localeCompare(b));
-  const [person, setPerson] = useState(people[0]?.[0] ?? '');
+  const [chosen, setPerson] = useState(people[0]?.[0] ?? '');
+  const person = company.people[chosen] ? chosen : (people[0]?.[0] ?? '');
   const [role, setRole] = useState(roles[0]?.[0] ?? '');
   const [scope, setScope] = useState('COMPANY');
-  const employee = company.employees[person];
+  const employee = company.people[person];
+  const assigned = employee?.roles ?? [];
 
   const describeRole = (r: RoleAssignment) => {
     const place =
@@ -160,13 +162,13 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
         </select>
       </label>
       <ul className="rows">
-        {employee?.roles.length === 0 && <li>No roles</li>}
-        {employee?.roles.map((r) => (
+        {assigned.length === 0 && <li>No roles</li>}
+        {assigned.map((r) => (
           <li key={describeRole(r)}>
             <span>{describeRole(r)}</span>
             <button
               aria-label={`Remove ${describeRole(r)}`}
-              onClick={() => propose(`Remove ${describeRole(r)} from ${employee.name}`, roleChange('remove_role', r))}
+              onClick={() => propose(`Remove ${describeRole(r)} from ${employee?.name}`, roleChange('remove_role', r))}
             >
               Remove
             </button>
@@ -224,7 +226,7 @@ function Policies({ company, propose }: { company: Company; propose: Propose }) 
         {title} <span className="detail">{note}</span>
       </h3>
       <ul className="rows">
-        {company.policies
+        {(company.policies ?? [])
           .filter((p) => p.kind === kind)
           .map((p) => (
             <li key={p.id} className={p.enabled ? undefined : 'off'}>
@@ -311,12 +313,14 @@ function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: ConfirmPr
         </p>
       )}
       {!preview && !message && <p>Working out the effects…</p>}
-      {people?.length === 0 && <p>Nobody’s access changes today.</p>}
+      {preview && <p>{summary(preview)}</p>}
+      {preview?.partial && (
+        <p className="missing">
+          You may not inspect everyone’s access, so other effects are never shown to you. There may or may not be any.
+        </p>
+      )}
       {people && people.length > 0 && (
         <>
-          <p>
-            This changes access for {people.length} {people.length === 1 ? 'person' : 'people'}.
-          </p>
           <div className="effects">
             {people.map((p, i) => (
               <div key={i}>

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -24,6 +25,7 @@ import tools.jackson.databind.JsonNode;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
 import accessgraph.AuthorizationEngine.Result;
+import accessgraph.company.AttributeDefinition;
 import accessgraph.company.Change;
 import accessgraph.company.Company;
 import accessgraph.company.Company.*;
@@ -60,7 +62,11 @@ public class CompanyController {
         @JsonSubTypes.Type(value = AssignBody.class, name = "assign_role"),
         @JsonSubTypes.Type(value = RemoveBody.class, name = "remove_role"),
         @JsonSubTypes.Type(value = PolicyBody.class, name = "save_policy"),
-        @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy")})
+        @JsonSubTypes.Type(value = EnableBody.class, name = "enable_policy"),
+        @JsonSubTypes.Type(value = PersonBody.class, name = "save_person"),
+        @JsonSubTypes.Type(value = RemovePersonBody.class, name = "remove_person"),
+        @JsonSubTypes.Type(value = DocumentBody.class, name = "save_document"),
+        @JsonSubTypes.Type(value = RemoveDocumentBody.class, name = "remove_document")})
     public sealed interface ChangeBody { Change toChange(); }
 
     public record MoveBody(String department, String parent) implements ChangeBody {
@@ -100,10 +106,55 @@ public class CompanyController {
         }
     }
 
+    /** Leave out the person to add someone. */
+    public record PersonBody(String person, String name, List<String> departments, List<String> projects, JsonNode attributes)
+            implements ChangeBody {
+        public Change toChange() {
+            needs(name, "name");
+            needs(attributes, "attributes");
+            return new Change.SavePerson(Optional.ofNullable(person), name, ids(departments, "departments"),
+                    ids(projects, "projects"), attributes);
+        }
+    }
+
+    public record RemovePersonBody(String person) implements ChangeBody {
+        public Change toChange() {
+            needs(person, "person");
+            return new Change.RemovePerson(person);
+        }
+    }
+
+    /** Leave out the document to add one. */
+    public record DocumentBody(String document, String name, String documentType, String sensitivity, OwnerType ownerType,
+                               String owner, List<String> projects) implements ChangeBody {
+        public Change toChange() {
+            needs(name, "name");
+            needs(documentType, "documentType");
+            needs(sensitivity, "sensitivity");
+            needs(ownerType, "ownerType");
+            needs(owner, "owner");
+            return new Change.SaveDocument(Optional.ofNullable(document), name, documentType, sensitivity, ownerType, owner,
+                    ids(projects, "projects"));
+        }
+    }
+
+    public record RemoveDocumentBody(String document) implements ChangeBody {
+        public Change toChange() {
+            needs(document, "document");
+            return new Change.RemoveDocument(document);
+        }
+    }
+
     public record Confirmation(ChangeBody change, String token) {}
-    public record PolicyView(String id, String name, Kind kind, boolean enabled, Object applies, Object condition) {}
-    public record CompanyView(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
-                              Map<String, Employee> employees, Map<String, Resource> resources, List<PolicyView> policies) {}
+    public record PolicyView(String id, String name, Kind kind, boolean enabled) {}
+    /** Roles need the right to assign them. Everything after them needs the right to edit people. */
+    public record PersonDetails(String name, List<RoleAssignment> roles, Set<String> departments, Set<String> projects,
+                                Map<String, Object> attributes) {}
+    /** What the administration screens need. A part is null when this person may not use it. */
+    public record Administration(Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles,
+                                 Map<String, PersonDetails> people, Map<String, AttributeDefinition> attributes,
+                                 Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
+                                 List<PolicyView> policies) {}
     public record Problem(String message, Result explanation) {}
 
     private final CompanyStore store;
@@ -185,13 +236,24 @@ public class CompanyController {
                 Optional.ofNullable(question.project()), LocalDate.now()), question.mode() == null ? Mode.EXPLAIN : question.mode());
     }
 
-    @GetMapping("/{simulation}/company")
-    CompanyView company(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
+    /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
+    @GetMapping("/{simulation}/administration")
+    Administration administration(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
         var company = store.load(simulation);
-        CompanyService.require(company, actor, "inspect_access");
-        return new CompanyView(company.departments(), company.projects(), company.roles(), company.employees(),
-                company.resources(), company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(),
-                        r.enabled(), PolicyJson.toMap(r.applies()), PolicyJson.toMap(r.condition()))).toList());
+        var today = LocalDate.now();
+        var allowed = Company.ADMINISTRATIVE_ACTIONS.stream().filter(a -> company.mayAdminister(actor, a, today)).toList();
+        // Someone with no rights at all gets the usual refusal and explanation.
+        if (allowed.isEmpty()) CompanyService.require(company, actor, "inspect_access");
+        boolean roles = allowed.contains("assign_roles"), people = allowed.contains("edit_people");
+        var details = new TreeMap<String, PersonDetails>();
+        company.employees().forEach((id, e) -> details.put(id, new PersonDetails(e.name(), roles ? e.roles() : null,
+                people ? e.departments() : null, people ? e.projects() : null, people ? e.custom() : null)));
+        var documents = new TreeMap<>(company.resources());
+        documents.keySet().removeIf(id -> !allowed.contains("inspect_access") && !company.canSee(actor, id, today));
+        return new Administration(company.departments(), company.projects(), company.roles(), details,
+                people ? company.attributes() : null, allowed.contains("edit_documents") ? documents : null,
+                Company.DOCUMENT_TYPES, Company.SENSITIVITIES, !allowed.contains("edit_policies") ? null
+                        : company.rules().stream().map(r -> new PolicyView(r.id(), r.name(), r.kind(), r.enabled())).toList());
     }
 
     /** Shows who would gain or lose access. Saves nothing. */
@@ -214,6 +276,12 @@ public class CompanyController {
         needs(role, "role");
         needs(type, "scopeType");
         return new RoleAssignment(role, type, Optional.ofNullable(scope));
+    }
+
+    private static List<String> ids(List<String> values, String field) {
+        needs(values, field);
+        for (var value : values) needs(value, field);
+        return values;
     }
 
     private static void needs(Object value, String field) {

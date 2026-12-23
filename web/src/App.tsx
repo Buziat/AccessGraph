@@ -6,7 +6,9 @@ import { describe, interpret } from './explain';
 
 const ADMINISTRATION: Record<string, string> = {
   assign_roles: 'Assign roles',
+  edit_documents: 'Manage documents',
   edit_organization: 'Change departments',
+  edit_people: 'Manage people',
   edit_policies: 'Edit policies',
   inspect_access: "Inspect other people's access",
 };
@@ -16,8 +18,11 @@ type View = { viewAs: string; loaded: number; profile: Profile; permissions: str
 
 const canOpen = (doc: Doc) => doc.access.some((a) => a.action === 'read' && a.allowed);
 
-export function App({ simulation, people }: { simulation: string; people: Person[] }) {
-  const [viewAs, setViewAs] = useState(() => (people.find((p) => p.id === 'sally') ?? people[0])?.id ?? '');
+const firstChoice = (people: Person[]) => (people.find((p) => p.id === 'sally') ?? people[0])?.id ?? '';
+
+export function App({ simulation, people: initial }: { simulation: string; people: Person[] }) {
+  const [people, setPeople] = useState(initial);
+  const [viewAs, setViewAs] = useState(() => firstChoice(initial));
   const [version, setVersion] = useState(0);
   const [administering, setAdministering] = useState(false);
   const [view, setView] = useState<View>();
@@ -26,23 +31,31 @@ export function App({ simulation, people }: { simulation: string; people: Person
 
   useEffect(() => {
     let current = true;
-    Promise.all([
-      api.getProfile(simulation, viewAs),
-      api.getPermissions(simulation, viewAs),
-      api.getDocuments(simulation, viewAs),
-    ]).then(
-      ([profile, permissions, documents]) => {
-        // Ignores a slow answer about someone who is no longer selected.
+    async function load() {
+      const everyone = await api.getPeople(simulation);
+      if (!everyone.some((p) => p.id === viewAs)) {
+        // This person was removed, perhaps by themselves.
         if (!current) return;
-        setView({ viewAs, loaded: version, profile, permissions, documents });
-        setError(undefined);
-      },
-      (e: Error) => {
-        if (!current) return;
-        setView(undefined);
-        setError(e.message);
-      },
-    );
+        setPeople(everyone);
+        setViewAs(firstChoice(everyone));
+        return;
+      }
+      const [profile, permissions, documents] = await Promise.all([
+        api.getProfile(simulation, viewAs),
+        api.getPermissions(simulation, viewAs),
+        api.getDocuments(simulation, viewAs),
+      ]);
+      // Ignores a slow answer about someone who is no longer selected.
+      if (!current) return;
+      setPeople(everyone);
+      setView({ viewAs, loaded: version, profile, permissions, documents });
+      setError(undefined);
+    }
+    load().catch((e: Error) => {
+      if (!current) return;
+      setView(undefined);
+      setError(e.message);
+    });
     return () => {
       current = false;
     };
@@ -58,8 +71,8 @@ export function App({ simulation, people }: { simulation: string; people: Person
   }
 
   const document = view?.documents.find((d) => d.id === selected);
-  // The screens need the right to inspect access, because every preview shows other people's access.
-  const canAdminister = view !== undefined && view.permissions.length > 1 && view.permissions.includes('inspect_access');
+  // Inspecting access is not a change, so on its own it opens no screens.
+  const canAdminister = view !== undefined && view.permissions.some((p) => p !== 'inspect_access');
   return (
     <>
       <header>

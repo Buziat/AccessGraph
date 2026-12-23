@@ -29,7 +29,7 @@ public final class SampleCompany {
             Map.of("banana", new Project("Banana", Optional.of("backend")),
                 "kiwi", new Project("Kiwi", Optional.of("backend")),
                 "hermes", new Project("Hermes", Optional.of("sales"))),
-            Map.of("administrator", "Administrator", "software-engineer", "Software Engineer",
+            Map.of("administrator", "Administrator", "hr", "Human Resources", "software-engineer", "Software Engineer",
                 "manager", "Manager", "lead", "Lead", "contributor", "Contributor"),
             Map.of("training_completed", AttributeDefinition.of("Training completed", AttributeDefinition.Type.BOOLEAN)),
             // Bob's training record is missing. He can administer the company and still cannot read internal documents.
@@ -43,7 +43,10 @@ public final class SampleCompany {
                 "omar", new Employee("Omar", Set.of("backend"), Set.of("kiwi"), List.of(
                     new RoleAssignment("manager", ScopeType.DEPARTMENT, Optional.of("backend"))), trained),
                 "hana", new Employee("Hana", Set.of("hardware"), Set.of(), List.of(), trained),
-                "henry", new Employee("Henry", Set.of("sales"), Set.of("hermes"), List.of(), Map.of())),
+                "henry", new Employee("Henry", Set.of("sales"), Set.of("hermes"), List.of(), Map.of()),
+                // Maya can change roles and people without being allowed to inspect everyone's access.
+                "maya", new Employee("Maya", Set.of("operations"), Set.of(), List.of(
+                    new RoleAssignment("hr", ScopeType.COMPANY, Optional.empty())), trained)),
             Map.of("handbook", new Resource("Employee Handbook", "manual", "public", OwnerType.DEPARTMENT, "operations", Set.of()),
                 "manual", new Resource("Engineering Manual", "manual", "internal", OwnerType.DEPARTMENT, "engineering", Set.of()),
                 "api", new Resource("API Design", "design", "internal", OwnerType.DEPARTMENT, "backend", Set.of()),
@@ -86,7 +89,11 @@ public final class SampleCompany {
                 role("manager", "department", IN, new Attribute("resource.owner_departments"))),
             new Rule("project-read", "Project members read", Kind.GRANT, true, action("read"), sharesProject),
             new Rule("lead-approve", "Project leads approve for their project", Kind.GRANT, true, action("approve"),
-                role("lead", "project", EQUAL, new Attribute("request.project"))));
+                role("lead", "project", EQUAL, new Attribute("request.project"))),
+            new Rule("hr-people", "Human Resources manages people and roles", Kind.GRANT, true, action("edit_people", "assign_roles"),
+                new AnyItem(new Attribute("user.roles"), new And(List.of(
+                    new Compare(new ItemField("role"), EQUAL, new Literal("hr")),
+                    new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))))));
     }
 
     private static Expression sensitivity(String level) {
