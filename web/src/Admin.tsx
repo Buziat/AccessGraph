@@ -8,6 +8,7 @@ import { Logic, Policies } from './Policies';
 import { Places } from './Places';
 import { byName, type Propose } from './propose';
 import { Choices, Documents, formKey, People } from './Records';
+import { open, placeKey } from './roles';
 
 export type Proposal = { title: string; change: Change };
 export type Section = 'Name' | 'Departments' | 'Projects' | 'People' | 'Roles' | 'Documents' | 'Policies' | 'Facts' | 'Requests' | 'Exceptions';
@@ -189,10 +190,24 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
   const [chosen, setPerson] = useState(people[0]?.[0] ?? '');
   const person = company.people[chosen] ? chosen : (people[0]?.[0] ?? '');
   const [chosenRole, setRole] = useState('');
-  const role = roles.some(([id]) => id === chosenRole) ? chosenRole : (roles[0]?.[0] ?? '');
-  const [scope, setScope] = useState('COMPANY');
+  const [chosenPlace, setPlace] = useState('COMPANY');
   const employee = company.people[person];
   const assigned = employee?.roles ?? [];
+  const places = {
+    departments: byName(company.departments).map(([id, d]) => [placeKey('DEPARTMENT', id), d.name] as const),
+    projects: byName(company.projects).map(([id, p]) => [placeKey('PROJECT', id), p.name] as const),
+  };
+  // Someone who waits for a role cannot be given it a second time either.
+  const waiting = company.requests.flatMap((r): RoleAssignment[] =>
+    r.employee === person && r.role && r.scopeType ? [{ role: r.role, type: r.scopeType, scope: r.scope }] : [],
+  );
+  const left = open(
+    roles.map(([id]) => id),
+    ['COMPANY', ...[...places.departments, ...places.projects].map(([key]) => key)],
+    [...assigned, ...waiting],
+    chosenRole,
+    chosenPlace,
+  );
 
   const describeRole = (r: RoleAssignment) => {
     const place =
@@ -241,42 +256,41 @@ function Roles({ company, propose }: { company: Company; propose: Propose }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const [type, id] = scope.split(':', 2);
-          const added = { role, type: type as RoleAssignment['type'], scope: id ?? null };
+          const [type, id] = left.place.split(':', 2);
+          const added = { role: left.role, type: type as RoleAssignment['type'], scope: id ?? null };
           propose(`Make ${employee?.name} ${describeRole(added)}`, roleChange('assign_role', added));
         }}
       >
         <label>
+          For
+          <select value={left.place} onChange={(e) => setPlace(e.target.value)}>
+            {left.places.includes('COMPANY') && <option value="COMPANY">The whole company</option>}
+            {Object.entries({ Departments: places.departments, Projects: places.projects }).map(([title, all]) => {
+              const offered = all.filter(([key]) => left.places.includes(key));
+              if (offered.length === 0) return null;
+              return (
+                <optgroup key={title} label={title}>
+                  {offered.map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+        </label>
+        <label>
           Add
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {roles.map(([id, { name }]) => (
+          <select value={left.role} onChange={(e) => setRole(e.target.value)}>
+            {roles.filter(([id]) => left.roles.includes(id)).map(([id, { name }]) => (
               <option key={id} value={id}>
                 {name}
               </option>
             ))}
           </select>
         </label>
-        <label>
-          For
-          <select value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="COMPANY">The whole company</option>
-            <optgroup label="Departments">
-              {byName(company.departments).map(([id, d]) => (
-                <option key={id} value={`DEPARTMENT:${id}`}>
-                  {d.name}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Projects">
-              {byName(company.projects).map(([id, p]) => (
-                <option key={id} value={`PROJECT:${id}`}>
-                  {p.name}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </label>
-        <button>Preview</button>
+        <button disabled={!left.role}>Preview</button>
       </form>
     </section>
   );
