@@ -96,6 +96,7 @@ Start a simulation, then use its id in every other request. The `View-As` header
 | `POST /{id}/reset` | Restore the original company |
 | `GET /{id}/people` | List the employees |
 | `GET /{id}/chart` | Show the departments, projects and people for the first page |
+| `GET /{id}/workspace` | Load everything a page opens with: the people, and this person's profile, permissions, documents and administration |
 | `GET /{id}/profile` | Show what the company records about this person |
 | `GET /{id}/permissions` | List what this person can administer |
 | `GET /{id}/documents` | List the documents this person can see, and whether each action is allowed |

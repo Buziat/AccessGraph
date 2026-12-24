@@ -18,6 +18,8 @@ class SecurityHeaders extends OncePerRequestFilter {
                 + "img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "no-referrer");
+        // The same address answers differently for each person, so a browser that kept an answer could show it for someone else.
+        if (request.getRequestURI().startsWith("/api/")) response.setHeader("Cache-Control", "no-store");
         chain.doFilter(request, response);
     }
 }

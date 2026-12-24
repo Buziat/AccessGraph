@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { About } from './About';
 import { Employees } from './Employees';
+import { chart, forget, prepare, VISITOR, workspace } from './latest';
 import { address, read, type Place } from './route';
 import { Workspace } from './Workspace';
 
@@ -36,7 +37,17 @@ export function App({ simulation }: { simulation: string }) {
     setPlace({ at: 'employees' });
     scrollTo(0, 0);
   };
-  const changed = () => setVersion((v) => v + 1);
+  const changed = () => {
+    forget();
+    setVersion((v) => v + 1);
+  };
+
+  // Gets what is behind the top menu ready after the page that is open, so that its buttons answer at once.
+  useEffect(() => {
+    const menu = [chart(simulation), workspace(simulation, VISITOR)];
+    void prepare(...(place.at === 'edit' ? menu.reverse() : place.at === 'employee' ? [workspace(simulation, place.id), ...menu] : menu));
+    // Only a change makes them out of date, not a move to another page.
+  }, [simulation, version]);
 
   return (
     <>

@@ -153,6 +153,8 @@ export type Company = {
   /** The exceptions this person can end. */
   exceptions: { employee: string; name: string; document: string; documentName: string; bypassed: string[] }[];
 };
+/** What a page opens with, from one moment. The profile is null for the visitor and for someone who no longer exists, the company for someone who can change nothing. */
+export type Workspace = { people: Person[]; profile: Profile | null; permissions: string[]; documents: Doc[]; company: Company | null };
 /** The stored logic of a policy, put into words by the server. */
 export type PolicyText = { name: string; kind: 'REQUIREMENT' | 'GRANT'; applies: string; condition: string };
 export type Who = {
@@ -305,9 +307,7 @@ export const getPeople = (id: string) => send<Person[]>('GET', `/${id}/people`);
 export const getChart = (id: string) => send<Chart>('GET', `/${id}/chart`);
 
 export const reset = (id: string) => send<void>('POST', `/${id}/reset`);
-export const getProfile = (id: string, viewAs: string) => send<Profile>('GET', `/${id}/profile`, viewAs);
-export const getPermissions = (id: string, viewAs: string) => send<string[]>('GET', `/${id}/permissions`, viewAs);
-export const getDocuments = (id: string, viewAs: string) => send<Doc[]>('GET', `/${id}/documents`, viewAs);
+export const getWorkspace = (id: string, viewAs: string) => send<Workspace>('GET', `/${id}/workspace`, viewAs);
 export const getCompany = (id: string, viewAs: string) => send<Company>('GET', `/${id}/administration`, viewAs);
 export const getReport = (id: string, viewAs: string) => send<Report>('GET', `/${id}/access`, viewAs);
 export const getHistory = (id: string, viewAs: string) => send<HistoryEvent[]>('GET', `/${id}/history`, viewAs);

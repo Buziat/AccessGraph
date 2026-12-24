@@ -286,6 +286,11 @@ public class CompanyController {
                                  Map<String, Resource> documents, List<String> documentTypes, List<String> sensitivities,
                                  List<PolicyView> policies, Map<String, String> documentNames, List<String> assignableRoles, List<String> recordableFacts,
                                  List<PendingView> requests, List<ExceptionView> exceptions) {}
+    /**
+     * Everything an employee's page or Edit company opens with. The profile is null for the visitor and for someone who
+     * no longer exists. The administration is null for someone who can change nothing.
+     */
+    public record Workspace(List<Person> people, Profile profile, List<String> permissions, List<Document> documents, Administration company) {}
     public record Problem(String message, Result explanation) {}
 
     private final CompanyStore store;
@@ -321,22 +326,40 @@ public class CompanyController {
     @GetMapping("/{simulation}/people")
     List<Person> people(@PathVariable UUID simulation) {
         store.touch(simulation);
-        return new TreeMap<>(store.load(simulation).employees()).entrySet().stream()
-                .map(e -> new Person(e.getKey(), e.getValue().name())).toList();
+        return people(store.load(simulation));
+    }
+
+    private static List<Person> people(Company company) {
+        return new TreeMap<>(company.employees()).entrySet().stream().map(e -> new Person(e.getKey(), e.getValue().name())).toList();
+    }
+
+    /** One page needs all of this. Loading the company once is faster than once per part, and the parts always belong together. */
+    @GetMapping("/{simulation}/workspace")
+    Workspace workspace(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
+        store.touch(simulation);
+        var company = store.load(simulation);
+        boolean visitor = actor.equals(Company.VISITOR);
+        if (!visitor && !company.employees().containsKey(actor)) return new Workspace(people(company), null, List.of(), List.of(), null);
+        var permissions = permissions(company, actor);
+        return new Workspace(people(company), visitor ? null : profile(company, actor), permissions, visitor ? List.of() : documents(company, actor),
+                // Inspecting access is not a change, so on its own it needs none of this.
+                permissions.stream().allMatch("inspect_access"::equals) ? null : administration(company, actor));
     }
 
     /** What this person can administer. The interface shows only these controls. */
     @GetMapping("/{simulation}/permissions")
-    List<String> permissions(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
-        var company = store.load(simulation);
+    List<String> permissions(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) { return permissions(store.load(simulation), actor); }
+
+    private static List<String> permissions(Company company, String actor) {
         return Company.ADMINISTRATIVE_ACTIONS.stream().sorted()
                 .filter(action -> company.mayAdminister(actor, action, LocalDate.now())).toList();
     }
 
     /** What the company records about this person. Everyone can see their own. */
     @GetMapping("/{simulation}/profile")
-    Profile profile(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
-        var company = store.load(simulation);
+    Profile profile(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) { return profile(store.load(simulation), actor); }
+
+    private static Profile profile(Company company, String actor) {
         var person = company.employees().get(actor);
         if (person == null) throw new IllegalArgumentException("Unknown id " + actor);
         return new Profile(person.name(),
@@ -353,8 +376,9 @@ public class CompanyController {
 
     /** The documents this person can see and what they can do with each. Hidden ones are not mentioned or counted. */
     @GetMapping("/{simulation}/documents")
-    List<Document> documents(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
-        var company = store.load(simulation);
+    List<Document> documents(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) { return documents(store.load(simulation), actor); }
+
+    private static List<Document> documents(Company company, String actor) {
         works(company, actor, actor);
         var documents = new ArrayList<Document>();
         new TreeMap<>(company.resources()).forEach((id, resource) -> {
@@ -395,8 +419,9 @@ public class CompanyController {
 
     /** Only what this person needs for the changes they may make. Names of hidden documents are never included. */
     @GetMapping("/{simulation}/administration")
-    Administration administration(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) {
-        var company = store.load(simulation);
+    Administration administration(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor) { return administration(store.load(simulation), actor); }
+
+    private static Administration administration(Company company, String actor) {
         var today = LocalDate.now();
         var allowed = Company.ADMINISTRATIVE_ACTIONS.stream().filter(a -> company.mayAdminister(actor, a, today)).toList();
         // Someone with no rights at all gets the usual refusal and explanation.
