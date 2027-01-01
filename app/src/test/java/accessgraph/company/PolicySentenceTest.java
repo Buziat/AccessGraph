@@ -216,6 +216,28 @@ class PolicySentenceTest {
         }
     }
 
+    /** The "not" belongs to the comparison. It must not get lost, or end up inside a name that contains "is". */
+    @Test
+    void aNegatedConditionSaysSo() {
+        var base = company();
+        var facts = new HashMap<>(base.attributes());
+        facts.put("badge", AttributeDefinition.of("Badge is valid", Type.BOOLEAN));
+        var company = new Company(base.name(), base.departments(), base.projects(), base.roles(), facts, base.employees(), base.resources(), base.rules());
+        var badge = new Attribute("user.custom.badge");
+        var yes = new Literal(true);
+        var single = new Literal(List.of(true));
+        var words = Map.of(
+                new Compare(badge, Operator.EQUAL, yes), "the person’s “Badge is valid” is not yes",
+                new Compare(badge, Operator.IN, single), "the person’s “Badge is valid” is not yes",
+                new Compare(yes, Operator.IN, single), "yes do not include yes",
+                new Compare(badge, Operator.NOT_EQUAL, yes), "NOT the person’s “Badge is valid” is not yes",
+                new Compare(new Literal("kiwi"), Operator.IN, new Attribute("user.projects")), "NOT the person’s projects include Kiwi");
+        words.forEach((compare, text) -> {
+            var rule = new Rule("x", "X", Kind.GRANT, true, new HasItems(single), new Not(compare));
+            assertEquals(text, PolicyText.of(rule, company, Set.of()).condition());
+        });
+    }
+
     @Test
     void unfinishedAndUnknownBlanksAreRefused() {
         var company = company();

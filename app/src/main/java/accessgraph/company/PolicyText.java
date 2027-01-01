@@ -47,14 +47,37 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
     }
 
     /**
-     * The exact values behind the words, in the same order. Each document that is not one of the visible ones is empty, and
-     * so says nothing about which one it is or whether it exists.
+     * The exact logic behind the words, which can read the same for two policies that differ. It is the structure without
+     * its values, and then the values in order. Each document that is not one of the visible ones is empty, and so says
+     * nothing about which one it is or whether it exists.
      */
-    static List<Optional<Object>> values(Rule rule, Company company, Set<String> visible) {
+    static List<Object> exact(Rule rule, Company company, Set<String> visible) {
         var renderer = new Renderer(company, visible);
         renderer.lines(rule.applies());
         renderer.lines(rule.condition());
-        return renderer.values;
+        return List.of(rule.kind(), structure(rule.applies()), structure(rule.condition()), renderer.values);
+    }
+
+    private static Expression structure(Expression node) {
+        return switch (node) {
+            case And and -> new And(and.children().stream().map(PolicyText::structure).toList());
+            case Or or -> new Or(or.children().stream().map(PolicyText::structure).toList());
+            case Not not -> new Not(structure(not.child()));
+            case Compare c -> new Compare(structure(c.left()), c.operator(), structure(c.right()));
+            case AnyItem any -> new AnyItem(structure(any.list()), structure(any.condition()));
+            case EveryItem every -> new EveryItem(structure(every.list()), structure(every.condition()));
+            case HasItems has -> new HasItems(structure(has.list()));
+        };
+    }
+
+    private static Operand structure(Operand operand) {
+        return switch (operand) {
+            case Literal(List<?> values) -> new Literal(values.stream().map(v -> "").toList());
+            case Literal value -> new Literal("");
+            case Attribute fact -> fact;
+            case Item item -> item;
+            case ItemField field -> field;
+        };
     }
 
     private static final class Renderer {
@@ -74,7 +97,7 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
             return switch (node) {
                 case And and -> joined(and.children(), "AND ");
                 case Or or -> joined(or.children(), "OR ");
-                case Not(Compare c) when c.operator() == Operator.EQUAL || isSingle(c) -> List.of(compare(c).replaceFirst(" is ", " is not "));
+                case Not(Compare c) when c.operator() == Operator.EQUAL || isSingle(c) -> List.of(compare(c, true));
                 case Not not -> {
                     var child = lines(not.child());
                     yield child.size() == 1 ? List.of("NOT " + child.getFirst()) : wrapped("NOT ", child);
@@ -83,7 +106,7 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
                 case EveryItem every -> items("every one of ", every.list(), every.condition());
                 // A written list always has items, which is how a policy says that it holds for everyone.
                 case HasItems has -> List.of(has.list() instanceof Literal ? "always" : operand(has.list(), null) + " are not empty");
-                case Compare c -> List.of(compare(c));
+                case Compare c -> List.of(compare(c, false));
             };
         }
 
@@ -131,18 +154,19 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
             return all;
         }
 
-        private String compare(Compare c) {
+        /** Only EQUAL and a list of one can be negated here. Anything else gets a NOT in front. */
+        private String compare(Compare c, boolean negated) {
             var left = operand(c.left(), c.right());
             var right = operand(c.right(), c.left());
-            if (c.operator() == Operator.IN && c.left() instanceof Literal) return right + " include " + left;
+            if (c.operator() == Operator.IN && c.left() instanceof Literal) return right + (negated ? " do not include " : " include ") + left;
             return left + switch (c.operator()) {
-                case EQUAL -> " is ";
+                case EQUAL -> negated ? " is not " : " is ";
                 case NOT_EQUAL -> " is not ";
                 case LESS -> " is less than ";
                 case LESS_OR_EQUAL -> " is at most ";
                 case GREATER -> " is more than ";
                 case GREATER_OR_EQUAL -> " is at least ";
-                case IN -> isSingle(c) ? " is " : " is one of ";
+                case IN -> !isSingle(c) ? " is one of " : negated ? " is not " : " is ";
             } + right;
         }
 

@@ -1384,6 +1384,33 @@ class ApiTest {
             assertTrue(!p.get("text").toString().toLowerCase().contains("forecast"), p::toString);
     }
 
+    /** With limited rights, the words are not enough to recognize the policy again. Two that differ can read the same. */
+    @Test
+    void aPartialConfirmationIsForExactlyThatLogic() throws Exception {
+        expectChange(204, "bob", policy("policies", """
+                {"name": "HR edits policies", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "edit_policies"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "equal", "right": {"value": "maya"}}}"""));
+        var yes = "{\"type\": \"compare\", \"left\": {\"value\": true}, \"operator\": \"in\", \"right\": {\"value\": [true]}}";
+        var nobody = "{\"type\": \"not\", \"condition\": " + yes + "}";
+        var inspect = """
+                {"name": "Inspect", "kind": "grant", "enabled": false,
+                 "applies": {"type": "compare", "left": {"attribute": "request.action"}, "operator": "equal", "right": {"value": "inspect_access"}},
+                 "condition": CONDITION}""";
+        var on = "{\"type\":\"enable_policy\",\"policy\":\"inspect\",\"enabled\":true}";
+        expectChange(204, "bob", policy("inspect", inspect.replace("CONDITION", nobody)));
+        var shown = preview("maya", on).body();
+        assertTrue(shown.get("partial").booleanValue());
+        // For everybody, and then for nobody in other words that mean the same.
+        for (var other : List.of(yes, nobody.replace("\"in\", \"right\": {\"value\": [true]}", "\"equal\", \"right\": {\"value\": true}"))) {
+            expectChange(204, "bob", policy("inspect", inspect.replace("CONDITION", other)));
+            assertEquals(409, confirm("maya", on, shown).status(), other);
+        }
+        expectChange(204, "bob", policy("inspect", inspect.replace("CONDITION", nobody)));
+        assertEquals(204, confirm("maya", on, shown).status());
+        assertEquals(403, send("GET", simulation + "/access", "sally", null).status());
+    }
+
     /** Step 29. The visitor edits the company from outside, so nobody's limits apply and nothing waits for approval. */
     @Test
     void theVisitorCanChangeEverything() throws Exception {

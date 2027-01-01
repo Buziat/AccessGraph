@@ -143,19 +143,19 @@ public class CompanyService {
             if (old != null && !old.exceptions().equals(person.exceptions())) store.saveExceptions(simulation, id, person.exceptions());
         });
         if (!after.pending().equals(company.pending())) store.savePending(simulation, after.pending());
-        record(simulation, actor, change, company, after);
+        record(simulation, actor, change, company, after, today);
     }
 
     /** Writes to the history in the same transaction, so a change and its entry are saved together or not at all. */
-    private void record(UUID simulation, String actor, Change change, Company before, Company after) {
+    private void record(UUID simulation, String actor, Change change, Company before, Company after, LocalDate today) {
         var request = change.answered(before);
         var askedBy = request.map(Pending::requestedBy).filter(id -> !id.equals(actor));
         // Taking back a request is not answering it for someone else.
         var steppedInFor = request.filter(r -> !r.requestedBy().equals(actor) || change instanceof Change.Approve)
-                .map(r -> before.steppingInFor(actor, r.ask(), LocalDate.now())).orElse(List.of());
+                .map(r -> before.steppingInFor(actor, r.ask(), today)).orElse(List.of());
         var event = new History.Source(actor, before.nameOf(actor), askedBy,
                 askedBy.map(id -> before.employees().get(id).name()), steppedInFor);
-        for (var entry : History.between(before, after, request, request.isPresent() && request.get().requestedBy().equals(actor), LocalDate.now()))
+        for (var entry : History.between(before, after, request, request.isPresent() && request.get().requestedBy().equals(actor), today))
             store.addHistory(simulation, event, entry);
     }
 
@@ -177,18 +177,18 @@ public class CompanyService {
                 throw new IllegalArgumentException("Unknown id " + id);
         });
         var assigned = change.assignedRoles(company);
-        for (var role : assigned) require(company, actor, change.action(), Optional.of(role), Optional.empty());
+        for (var role : assigned) require(company, actor, change.action(), Optional.of(role), Optional.empty(), today);
         if (assigned.isEmpty() && !takesBack)
-            for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask());
+            for (var action : change.actions(company)) require(company, actor, action, Optional.empty(), change.ask(), today);
         for (var fact : change.recordedFacts(company)) {
             if (!company.attributes().containsKey(fact)) throw new IllegalArgumentException("Undefined attribute " + fact);
             permit(company, Request.record(actor, fact, today), "record “" + company.attributes().get(fact).label() + "”");
         }
         // Choosing a head gives out a role, so adding a place cannot be a way around the rules for that.
         if (change instanceof Change.SavePlace save && save.head().isPresent())
-            require(company, actor, Company.ASSIGN_ROLES, Optional.of(Company.headOf(new Place(save.type(), Change.NEW)).role()), Optional.empty());
+            require(company, actor, Company.ASSIGN_ROLES, Optional.of(Company.headOf(new Place(save.type(), Change.NEW)).role()), Optional.empty(), today);
         if (change instanceof Change.EndException(var holder, var document) && !holder.equals(actor))
-            require(company, actor, Company.APPROVE_ACCESS, Optional.empty(), Optional.of(new Reading(holder, document)));
+            require(company, actor, Company.APPROVE_ACCESS, Optional.empty(), Optional.of(new Reading(holder, document)), today);
         // The policies above say who is in charge. What stands in the way decides whether that is enough.
         if (!takesBack && change.ask().orElse(null) instanceof Reading reading && !company.mayApprove(actor, reading, today))
             throw new IllegalStateException(reading.employee().equals(actor) ? "Someone else has to answer your own request"
@@ -242,11 +242,11 @@ public class CompanyService {
 
     /** Throws unless a policy or the protected administrator rule allows the action. */
     public static void require(Company company, String actor, String action) {
-        require(company, actor, action, Optional.empty(), Optional.empty());
+        require(company, actor, action, Optional.empty(), Optional.empty(), LocalDate.now());
     }
 
-    private static void require(Company company, String actor, String action, Optional<String> role, Optional<Ask> ask) {
-        permit(company, Request.administer(actor, action, role, ask, LocalDate.now()), role
+    private static void require(Company company, String actor, String action, Optional<String> role, Optional<Ask> ask, LocalDate today) {
+        permit(company, Request.administer(actor, action, role, ask, today), role
                 .map(id -> "give out or take away the role " + company.roles().get(id))
                 .or(() -> ask.map(a -> switch (a) {
                     case Place place -> "approve new members of " + company.nameOf(place);

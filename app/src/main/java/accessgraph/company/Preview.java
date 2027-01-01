@@ -139,7 +139,7 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
      * The token would otherwise let them test which document it is.
      */
     private static List<Object> logic(Rule rule, Company company, Set<String> documents, boolean partial) {
-        return partial ? List.of(PolicyText.of(rule, company, documents), PolicyText.values(rule, company, documents)) : List.of(rule.kind(), rule.applies(), rule.condition());
+        return partial ? PolicyText.exact(rule, company, documents) : List.of(rule.kind(), rule.applies(), rule.condition());
     }
 
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {

@@ -97,7 +97,7 @@ Two limits apply. A preview covers access today, not what a change makes possibl
 
 - **The preview always says that it is partial.** Saying so only when something was left out would reveal that something was.
 - **Only what they see now counts.** A change can let the person see more, such as a policy about themselves. Its preview does not show names that they would learn from it.
-- **The token covers only what was shown.** A token for all effects would let someone test guesses about a hidden document against it. It would also change when a hidden effect changed.
+- **The token covers only what was shown.** A token for all effects would let someone test guesses about a hidden document against it. It would also change when a hidden effect changed. For a policy, the token covers the exact logic too, because two that differ could read the same. Which hidden document it names is left out.
 - **Edits are shown, and what follows from them is not.** They see the values that they write over. They are not told that a request or an exception for a document ends, because that could be a hidden one.
 - **The screens load only what is needed.** Hidden documents and policies are not sent to the browser. A hidden document cannot be edited, and trying gives the same answer as for one that does not exist.
 - **Nobody chooses the id of a new thing.** A chosen id could collide with a hidden document and reveal it. Policies sent as logic are the exception, and those cannot use an id that looks like the server's own.
