@@ -1041,6 +1041,57 @@ class ApiTest {
                 "Asked for Sally reading Hermes Budget / Sally"), history(""));
     }
 
+    /** What someone agrees to bypass is one rule with its logic, and not whatever has its name by the time they confirm. */
+    @Test
+    void anApprovalIsForExactlyTheRulesItNames() throws Exception {
+        expectChange(204, "bob", person("henry", "Henry", "sales", "{\"training_completed\":true}"));
+        expectChange(204, "bob", role("assign_role", "henry", "lead", "project", "hermes"));
+        expectChange(204, "bob", allow("Henry can bypass", "henry", "bypass_rules"));
+        expectChange(204, "sally", reading("request_access", null, "hermes-budget"));
+        var budget = """
+                {"name": "Only project leads use budgets", "kind": "requirement", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.type"}, "operator": "equal", "right": {"value": "budget"}},
+                 "condition": {"type": "compare", "left": {"attribute": "user.id"}, "operator": "OPERATOR", "right": {"value": "PERSON"}}}""";
+        var first = budget.replace("OPERATOR", "equal").replace("PERSON", "henry");
+        var other = budget.replace("OPERATOR", "not_equal").replace("PERSON", "sally");
+        expectChange(204, "bob", policy("budget", first));
+        var approve = reading("approve", "sally", "hermes-budget");
+        for (var approver : List.of("bob", "henry")) {
+            var shown = preview(approver, approve).body();
+            assertEquals(approver.equals("henry"), shown.get("partial").booleanValue());
+            assertEquals("[\"Only project leads use budgets\"]", shown.get("bypassed").toString());
+            // The same policy with other logic.
+            expectChange(204, "bob", policy("budget", other));
+            assertEquals(shown.get("bypassed"), preview(approver, approve).body().get("bypassed"));
+            assertEquals(409, confirm(approver, approve, shown).status());
+            // Another policy with the same name and logic. One of them stays on, because the request would end without any.
+            expectChange(204, "bob", policy("budget-2", first));
+            expectChange(204, "bob", policy("budget", first.replace("true", "false")));
+            assertEquals(shown.get("bypassed"), preview(approver, approve).body().get("bypassed"));
+            assertEquals(409, confirm(approver, approve, shown).status());
+            expectChange(204, "bob", policy("budget", first));
+            expectChange(204, "bob", policy("budget-2", first.replace("true", "false")));
+            assertEquals(shown.get("token"), preview(approver, approve).body().get("token"));
+        }
+        expectChange(204, "henry", approve);
+        assertEquals("PERMIT", decision("sally", "sally", "read", "hermes-budget"));
+    }
+
+    /** The preview says who has to approve. Someone else with the same name is someone else. */
+    @Test
+    void aConfirmationTellsPeopleWithOneNameApart() throws Exception {
+        expectChange(204, "bob", person(null, "Omar", "sales", "{\"training_completed\":true}"));
+        var second = send("GET", simulation + "/people", null, null).body().valueStream()
+                .filter(p -> p.get("name").stringValue().equals("Omar") && !p.get("id").stringValue().equals("omar")).findFirst().orElseThrow().get("id").stringValue();
+        var join = joins("hana", "[\"hardware\"]", "[\"kiwi\"]");
+        var shown = preview("maya", join).body();
+        assertEquals("[\"Omar\"]", shown.get("waiting").get(0).get("approvers").toString());
+        expectChange(204, "bob", role("assign_role", second, "lead", "project", "kiwi"));
+        expectChange(204, "bob", role("remove_role", "omar", "lead", "project", "kiwi"));
+        assertEquals(shown.get("waiting"), preview("maya", join).body().get("waiting"));
+        assertEquals(409, confirm("maya", join, shown).status());
+    }
+
     /** Being in charge is enough until a required rule stands in the way. Then it also takes the right to bypass it. */
     @Test
     void bypassingARuleTakesARightOfItsOwn() throws Exception {
