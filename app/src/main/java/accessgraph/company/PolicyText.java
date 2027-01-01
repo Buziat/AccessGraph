@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.Expression;
 import accessgraph.Expression.*;
@@ -45,10 +46,20 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
         return new PolicyText(hidden ? "A policy about a document that is hidden from you or does not exist" : rule.name(), rule.kind(), applies, condition);
     }
 
+    /** Whether the policy names a document that is not one of these. That says nothing about whether it exists. */
+    static boolean hides(Rule rule, Company company, Set<String> visible) {
+        var renderer = new Renderer(company, visible);
+        renderer.lines(rule.applies());
+        renderer.lines(rule.condition());
+        return renderer.hides;
+    }
+
     private static final class Renderer {
         private final Company company;
         private final Set<String> visible;
         private boolean hides;
+        /** The list whose items are being looked at. Comparing something with an item compares it with this. */
+        private Operand list;
 
         Renderer(Company company, Set<String> visible) {
             this.company = company;
@@ -64,11 +75,36 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
                     var child = lines(not.child());
                     yield child.size() == 1 ? List.of("NOT " + child.getFirst()) : wrapped("NOT ", child);
                 }
-                case AnyItem any -> wrapped("at least one of " + operand(any.list(), null) + " fits ", lines(any.condition()));
-                case EveryItem every -> wrapped("every one of " + operand(every.list(), null) + " fits ", lines(every.condition()));
+                case AnyItem any -> items("at least one of ", any.list(), any.condition());
+                case EveryItem every -> items("every one of ", every.list(), every.condition());
                 // A written list always has items, which is how a policy says that it holds for everyone.
                 case HasItems has -> List.of(has.list() instanceof Literal ? "always" : operand(has.list(), null) + " are not empty");
                 case Compare c -> List.of(compare(c));
+            };
+        }
+
+        private List<String> items(String start, Operand items, Expression condition) {
+            var outer = list;
+            list = items;
+            // If anything treats them as documents, so does this..
+            var compared = comparedWithItem(condition).toList();
+            var document = new Attribute("resource.id");
+            var other = compared.contains(document) ? document : compared.isEmpty() ? null : compared.getFirst();
+            var lines = wrapped(start + operand(items, other) + " fits ", lines(condition));
+            list = outer;
+            return lines;
+        }
+
+        /** What the items are compared with, which says what the ids in a written list refer to. */
+        private static Stream<Operand> comparedWithItem(Expression node) {
+            return switch (node) {
+                case And and -> and.children().stream().flatMap(Renderer::comparedWithItem);
+                case Or or -> or.children().stream().flatMap(Renderer::comparedWithItem);
+                case Not not -> comparedWithItem(not.child());
+                case Compare(Item item, var operator, Attribute other) -> Stream.of(other);
+                case Compare(Attribute other, var operator, Item item) -> Stream.of(other);
+                // The items of a list inside this one are other items.
+                default -> Stream.of();
             };
         }
 
@@ -127,7 +163,7 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
         private String value(Object value, Operand other) {
             if (value instanceof Boolean yes) return yes ? "yes" : "no";
             if (!(value instanceof String id)) return value.toString();
-            var about = switch (other) {
+            var about = switch (other instanceof Item ? list : other) {
                 case Attribute(var name) -> name;
                 case ItemField(var name) -> "item." + name;
                 case null, default -> "";

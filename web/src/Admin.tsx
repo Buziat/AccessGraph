@@ -404,8 +404,8 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
       )}
       {preview && preview.edits.length > 0 && (
         <ul className="edits" aria-label="What this edit changes">
-          {preview.edits.map((edit) => (
-            <li key={edit}>{edit}</li>
+          {preview.edits.map((edit, i) => (
+            <li key={i}>{edit}</li>
           ))}
         </ul>
       )}
@@ -425,8 +425,8 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
       )}
       {preview && disclaimer(preview, change) && <p className="missing">{disclaimer(preview, change)}</p>}
       {preview?.removal && <p className="missing">{removal(preview.removal)}</p>}
-      {preview?.settled.map((request) => (
-        <p key={request} className="missing">
+      {preview?.settled.map((request, i) => (
+        <p key={i} className="missing">
           The request for {request} ends, because it is no longer needed.
         </p>
       ))}
@@ -453,8 +453,8 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
               <div key={i}>
                 <h3>{p.person}</h3>
                 <ul>
-                  {p.lines.map((line) => (
-                    <li key={line.text} className={`effect ${line.tone}`}>
+                  {p.lines.map((line, j) => (
+                    <li key={j} className={`effect ${line.tone}`}>
                       <span aria-hidden="true">{line.tone === 'good' ? '+' : '−'}</span> {line.text}
                     </li>
                   ))}

@@ -116,15 +116,18 @@ public final class History {
     private static void fact(List<Entry> entries, String id, Company before, Company after) {
         var old = before.attributes().get(id);
         var now = after.attributes().get(id);
-        if (old == null) other(entries, "Added the fact “" + now.label() + "”" + (now.options().isEmpty() ? "" : ", one of " + String.join(", ", now.options())));
+        if (old == null) other(entries, "Added the fact “" + now.label() + "”" + (now.options().isEmpty() ? "" : ", one of " + choices(now)));
         else if (now == null) {
             long records = before.employees().values().stream().filter(p -> p.custom().containsKey(id)).count();
             other(entries, "Removed the fact “" + old.label() + "” and " + records + (records == 1 ? " record" : " records") + " of it");
         } else {
             if (!old.label().equals(now.label())) other(entries, "Renamed the fact “" + old.label() + "” to “" + now.label() + "”");
-            if (!old.options().equals(now.options())) other(entries, "Changed the choices for “" + now.label() + "” from " + String.join(", ", old.options()) + " to " + String.join(", ", now.options()));
+            if (!old.options().equals(now.options())) other(entries, "Changed the choices for “" + now.label() + "” from " + choices(old) + " to " + choices(now));
         }
     }
+
+    /** In quotes, because a choice can contain a comma. */
+    private static String choices(AttributeDefinition fact) { return "“" + String.join("”, “", fact.options()) + "”"; }
 
     private static void person(List<Entry> entries, String id, Company before, Company after) {
         var now = after.employees().get(id);

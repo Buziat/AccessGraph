@@ -12,7 +12,7 @@ import accessgraph.company.Company.*;
 
 /** A change that an administrator can preview and then confirm. It is described first and made later. */
 public sealed interface Change {
-    /** Stands for a new person or document until it is saved. A real id is random, so it cannot reveal which ids are taken. */
+    /** What a preview calls a new person or document. The id it gets later is random, so it cannot reveal which ids are taken. */
     String NEW = "new";
 
     /** Who makes the change and when, and the id for anything it adds. */
@@ -160,7 +160,7 @@ public sealed interface Change {
         public String action() { return "edit_policies"; }
         public Company applyTo(Company company, Context context) {
             // Otherwise someone could take the id of a policy that is about to be added.
-            if (RANDOM.matcher(rule.id()).matches() && !hasRule(company, rule.id())) throw new IllegalArgumentException("Choose a shorter id. Ids like this one are given by the server");
+            if (RANDOM.matcher(rule.id()).matches() && !hasRule(company, rule.id())) throw new IllegalArgumentException("Choose another id. Ids like this one are given by the server");
             return company.savePolicy(rule);
         }
     }

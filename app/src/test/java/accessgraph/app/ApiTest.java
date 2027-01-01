@@ -940,6 +940,7 @@ class ApiTest {
         var joining = joins("maya", "[\"operations\",\"backend\",\"hardware\"]", "[]");
         expectChange(403, "sally", joining);
         expectChange(403, "sally", joining.replace("true", "false"));
+        expectChange(403, "sally", joining.replace("true", "null"));
         expectChange(204, "sally", joining.replace("\"training_completed\":true", ""));
         // Nobody manages Hardware, so that was hers to decide. Backend is Omar's.
         assertEquals("[\"Hardware\",\"Operations\"]", send("GET", simulation + "/profile", "maya", null).body().get("departments").toString());
@@ -1182,7 +1183,7 @@ class ApiTest {
         assertEquals("[\"record_fact:Clearance\"]", changed.get(0).get("lost").toString());
         expectChange(204, "bob", fact(id, "Clearance", "ENUMERATION", "[\"Secret\",\"Top Secret\"]", "[]"));
         expectChange(403, "hana", omar.replace("Secret", "Top Secret"));
-        assertEquals(List.of("Stopped Hana from recording “Clearance” / Bob", "Changed the choices for “Clearance” from Public Trust, Secret, Top Secret to Secret, Top Secret / Bob",
+        assertEquals(List.of("Stopped Hana from recording “Clearance” / Bob", "Changed the choices for “Clearance” from “Public Trust”, “Secret”, “Top Secret” to “Secret”, “Top Secret” / Bob",
                 "Renamed the fact “Security clearance” to “Clearance” / Bob"), history("learance").subList(0, 3).stream()
                 .sorted((a, b) -> Boolean.compare(b.startsWith("Stopped"), a.startsWith("Stopped"))).toList());
 
@@ -1339,6 +1340,30 @@ class ApiTest {
                  "condition": {"type": "has_items", "list": {"value": [true]}}}""");
         assertEquals(preview("maya", direct.replace("forecast", "nonsense")).body().get("policy"), preview("maya", direct).body().get("policy"));
         expectChange(204, "maya", hidden.replace("forecast", "handbook"));
+
+        // Replacing it with one that would let her see everything does not tell her what it was about.
+        String id = null;
+        for (var p : send("GET", simulation + "/administration", "bob", null).body().get("policies"))
+            if (p.get("text").get("name").stringValue().contains("Forecast")) id = p.get("id").stringValue();
+        for (var action : List.of("inspect_access", "discover")) {
+            var shown = preview("maya", allow("Peek", "maya", action).replace("maya-" + action, id));
+            assertEquals(200, shown.status(), shown.body()::toString);
+            assertEquals("[\"Changed the policy “A policy about a document that is hidden from you or does not exist”, now called “Peek”\"]", shown.body().get("edits").toString());
+            assertTrue(!shown.body().toString().toLowerCase().contains("forecast"), shown.body()::toString);
+        }
+        // A written list hides its documents too.
+        var list = """
+                {"name": "About the Sales Forecast", "kind": "grant", "enabled": false,
+                 "applies": {"type": "TYPE", "list": {"value": ["forecast"]}, "condition": {"type": "compare", "left": LEFT, "operator": "equal", "right": RIGHT}},
+                 "condition": {"type": "has_items", "list": {"value": [true]}}}""";
+        for (var type : List.of("any_item", "every_item")) for (var sides : List.of(List.of("{\"item\": true}", "{\"attribute\": \"resource.id\"}"), List.of("{\"attribute\": \"resource.id\"}", "{\"item\": true}")))
+            expectChange(204, "bob", policy("list", list.replace("TYPE", type).replace("LEFT", sides.get(0)).replace("RIGHT", sides.get(1))).replace("\"list\",\"name\"", "\"list-" + type + sides.get(0).length() + "\",\"name\""));
+        // Also when the same list is compared with something else first.
+        expectChange(204, "bob", policy("list-both", list.replace("TYPE", "any_item").replace("\"condition\": {\"type\": \"compare\", \"left\": LEFT, \"operator\": \"equal\", \"right\": RIGHT}",
+                "\"condition\": {\"type\": \"or\", \"conditions\": [{\"type\": \"compare\", \"left\": {\"item\": true}, \"operator\": \"equal\", \"right\": {\"attribute\": \"user.id\"}},"
+                        + " {\"type\": \"compare\", \"left\": {\"item\": true}, \"operator\": \"equal\", \"right\": {\"attribute\": \"resource.id\"}}]}")));
+        for (var p : send("GET", simulation + "/administration", "maya", null).body().get("policies")) if (p.get("id").stringValue().startsWith("list"))
+            assertTrue(!p.get("text").toString().toLowerCase().contains("forecast"), p::toString);
     }
 
     /** Step 29. The visitor edits the company from outside, so nobody's limits apply and nothing waits for approval. */
@@ -1631,7 +1656,15 @@ class ApiTest {
         old = preview("bob", green).body();
         expectChange(204, "bob", fact(badge, "Badge", "ENUMERATION", "[\"Red\",\"Blue\",\"Gold\"]", "[]"));
         assertEquals(409, confirm("bob", green, old).status());
-        assertEquals(List.of("Changed the choices for “Badge” from Red, Blue, Gold to Red, Blue, Green"), texts(preview("bob", green).body().get("edits")));
+        assertEquals(List.of("Changed the choices for “Badge” from “Red”, “Blue”, “Gold” to “Red”, “Blue”, “Green”"), texts(preview("bob", green).body().get("edits")));
+
+        // One choice with a comma is not two choices.
+        expectChange(204, "bob", fact(badge, "Badge", "ENUMERATION", "[\"Red\",\"Blue\"]", "[]"));
+        old = preview("bob", green).body();
+        expectChange(204, "bob", fact(badge, "Badge", "ENUMERATION", "[\"Red, Blue\"]", "[]"));
+        assertEquals(409, confirm("bob", green, old).status());
+        var added = preview("bob", fact(null, "Color", "ENUMERATION", "[\"Red\",\"Blue\"]", "[]")).body();
+        assertEquals(409, confirm("bob", fact(null, "Color", "ENUMERATION", "[\"Red, Blue\"]", "[]"), added).status());
 
         // The same for a document and for a policy that is replaced.
         var public_ = document("handbook", "Employee Handbook", "public");
@@ -1640,12 +1673,58 @@ class ApiTest {
         expectChange(204, "bob", public_);
         assertEquals(409, confirm("bob", public_.replace("plan", "design"), old).status());
         assertEquals(List.of("Changed the document Employee Handbook: type from plan to design"), texts(preview("bob", public_.replace("plan", "design")).body().get("edits")));
+        var moved = public_.replace("plan\",", "design\",").replace("department\",\"owner\":\"operations", "employee\",\"owner\":\"omar").replace("[]", "[\"kiwi\"]");
+        assertEquals(List.of("Changed the document Employee Handbook: type from plan to design, owner from Operations to Omar, added to Kiwi"), texts(preview("bob", moved).body().get("edits")));
+        expectChange(204, "bob", moved);
+        // Two people can share a name, and the owner is only one of them.
+        expectChange(204, "bob", person(null, "Omar", "sales", "{}"));
+        old = preview("bob", public_).body();
+        var other = send("GET", simulation + "/people", null, null).body().valueStream().filter(p -> p.get("name").stringValue().equals("Omar") && !p.get("id").stringValue().equals("omar"))
+                .findFirst().orElseThrow().get("id").stringValue();
+        expectChange(204, "bob", moved.replace("\"omar\"", "\"" + other + "\""));
+        assertEquals(409, confirm("bob", public_, old).status());
         expectChange(204, "bob", allow("Nobody inspects", "nobody", "inspect_access"));
         var renamed = allow("Still nobody", "nobody", "inspect_access");
         old = preview("bob", renamed).body();
         assertEquals(List.of("Changed the policy “Nobody inspects”, now called “Still nobody”"), texts(old.get("edits")));
         expectChange(204, "bob", policy("nobody-inspect_access", BLOCK_EVERYTHING).replace("\"enabled\": true", "\"enabled\": false").replace("Everyone needs training", "Nobody inspects"));
         assertEquals(409, confirm("bob", renamed, old).status());
+
+        // Two documents called Notes look the same in the words of a policy, and it can be about only one of them.
+        for (int i = 0; i < 2; i++) expectChange(204, "bob", document(null, "Notes", "public"));
+        var notes = send("GET", simulation + "/administration", "bob", null).body().get("documentNames").properties().stream()
+                .filter(e -> e.getValue().stringValue().equals("Notes")).map(Map.Entry::getKey).toList();
+        var about = policy("about-notes", """
+                {"name": "About notes", "kind": "grant", "enabled": false,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "equal", "right": {"value": "NOTES"}},
+                 "condition": {"type": "has_items", "list": {"value": [true]}}}""");
+        expectChange(204, "bob", about.replace("NOTES", notes.get(0)));
+        var replaced = about.replace("resource.id", "user.id").replace("NOTES", "hana");
+        var on = "{\"type\":\"enable_policy\",\"policy\":\"about-notes\",\"enabled\":true}";
+        old = preview("bob", replaced).body();
+        var oldOn = preview("bob", on).body();
+        expectChange(204, "bob", about.replace("NOTES", notes.get(1)));
+        assertEquals(old.get("edits"), preview("bob", replaced).body().get("edits"));
+        assertEquals(409, confirm("bob", replaced, old).status());
+        assertEquals(409, confirm("bob", on, oldOn).status());
+    }
+
+    /** What a preview calls a new thing is also a possible id of something that exists. */
+    @Test
+    void nothingIsMistakenForWhatIsBeingAdded() throws Exception {
+        expectChange(204, "bob", allow("Maya inspects", "maya", "inspect_access").replace("maya-inspect_access", "new"));
+        expectChange(204, "bob", policy("names-new", """
+                {"name": "Names new", "kind": "grant", "enabled": true,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "equal", "right": {"value": "new"}},
+                 "condition": {"type": "has_items", "list": {"value": [true]}}}"""));
+        var more = sentence(false, "\"type\":\"EVERYONE\"", "\"read\"", "\"type\":\"SENSITIVITY\",\"value\":\"public\"");
+        assertEquals("[]", preview("bob", more).body().get("effects").toString());
+        expectChange(204, "bob", more);
+        assertTrue(send("GET", simulation + "/permissions", "maya", null).body().toString().contains("inspect_access"));
+        // Only the department that owns it sees this, and not everyone that the policy about "new" would let in.
+        var seen = preview("bob", document(null, "Plan", "internal")).body().get("effects");
+        assertEquals("[\"Bob\",\"Maya\",\"Nora\"]", "[" + String.join(",", seen.valueStream().map(e -> e.get("name").toString()).toList()) + "]");
+        assertEquals("new", seen.get(0).get("document").stringValue());
     }
 
     /** The answer to a confirmation can get lost, so the page sends it again. */
@@ -1685,7 +1764,7 @@ class ApiTest {
         expectChange(204, "sally", role("remove_role", "bob", "administrator", "company", null));
         assertEquals(403, confirm("bob", notes, shown).status());
         // Nobody can take an id that the server could give to something else.
-        refused(400, "sally", policy(UUID.randomUUID().toString(), BLOCK_EVERYTHING), "Choose a shorter id. Ids like this one are given by the server");
+        refused(400, "sally", policy(UUID.randomUUID().toString(), BLOCK_EVERYTHING), "Choose another id. Ids like this one are given by the server");
         for (var id : List.of("", "a b", "x".repeat(101), "a\\u0000")) expectChange(400, "sally", policy("ID", BLOCK_EVERYTHING).replace("\"ID\"", "\"" + id + "\""));
         for (var name : List.of("", "a\\u0000b", "x".repeat(101))) expectChange(400, "sally", policy("named", BLOCK_EVERYTHING.replace("Everyone needs training", name)));
     }

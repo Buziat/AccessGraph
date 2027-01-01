@@ -1,12 +1,8 @@
 package accessgraph.company;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +11,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import accessgraph.AuthorizationEngine;
 import accessgraph.AuthorizationEngine.Kind;
@@ -27,6 +24,7 @@ import accessgraph.company.Company.*;
  * Bypassed names the required rules that an exception goes past, or would if a request for it were approved.
  * The edits are what the change writes over, and the settled requests the ones that are no longer needed. The removal is null unless
  * something else goes away too. Confirming sends the token back, so a confirmation cannot apply to something nobody was shown.
+ * The token is a fingerprint, not a secret. Permission is checked separately when the change is confirmed.
  * The nonce is there only when something is added, and confirming sends it back as well. See CompanyService.
  *
  * <p>A preview is partial for someone who may not inspect access. It is then marked as partial every time,
@@ -55,7 +53,7 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
     }
 
     /** Asks the real engine about every person and document, before and after. Nothing is estimated. */
-    static Preview of(Change change, Company before, Company after, String actor, LocalDate date, UUID nonce) {
+    static Preview of(Change change, Company before, Company after, String actor, LocalDate date, UUID nonce, String newId) {
         boolean partial = !before.mayAdminister(actor, "inspect_access", date);
         var documents = union(before.resources().keySet(), after.resources().keySet());
         // Uses what the person sees now. Showing what they would see afterwards would reveal it before they confirm.
@@ -67,10 +65,10 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
         var effects = new ArrayList<Effect>();
         for (var employee : union(before.employees().keySet(), after.employees().keySet())) {
             var name = (after.employees().containsKey(employee) ? after : before).employees().get(employee).name();
-            if (!partial) compare(effects, employee, name, null, null,
+            if (!partial) compare(effects, shown(employee, newId), name, null, null,
                     rights(before, employee, date, names), rights(after, employee, date, names));
             for (var document : documents)
-                compare(effects, employee, name, document,
+                compare(effects, shown(employee, newId), name, shown(document, newId),
                         (after.resources().containsKey(document) ? after : before).resources().get(document).name(),
                         same(access(before, employee, document, date)), same(access(after, employee, document, date)));
         }
@@ -84,23 +82,61 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
         var policy = rule.map(r -> PolicyText.of(r, after, documents)).orElse(null);
         // Why someone is refused can reveal their record, so a partial preview leaves it out.
         var blocked = partial ? List.<Blocked>of() : rule.map(r -> blocked(r, after, date)).orElse(List.of());
-        var bypassed = switch (change) {
-            case Change.RequestAccess ask -> after.ruleNames(after.obstacles(new Reading(actor, ask.wanted()), date), actor, date);
-            case Change.Approve(var employee, Reading reading) -> after.ruleNames(after.employees().get(employee).exceptions().get(reading.document()), actor, date);
-            default -> List.<String>of();
+        // Like the effects, names depend on what the person sees now. The change itself could let them see more.
+        Function<Rule, String> known = r -> PolicyText.of(r, after, documents).name();
+        var waived = switch (change) {
+            case Change.RequestAccess ask -> after.obstacles(new Reading(actor, ask.wanted()), date);
+            case Change.Approve(var employee, Reading reading) -> after.employees().get(employee).exceptions().get(reading.document());
+            default -> Set.<String>of();
         };
+        var bypassed = after.rules().stream().filter(r -> waived.contains(r.id())).map(known).toList();
+        var gone = change.removes().map(target -> before.rulesNaming(target.type(), target.id())).orElse(List.of());
         var removal = change.removes().map(target -> new Removal(
                 (int) before.employees().values().stream().filter(p -> change instanceof Change.RemoveFact(var fact) && p.custom().containsKey(fact)).count(),
-                before.rulesNaming(target.type(), target.id()).stream().map(r -> before.nameFor(r, actor, date)).toList()))
+                gone.stream().map(r -> before.nameFor(r, actor, date)).toList()))
                 .filter(r -> r.records() > 0 || !r.policies().isEmpty()).orElse(null);
-        var edits = History.edits(change, before, after, r -> after.nameFor(r, actor, date));
+        var edits = History.edits(change, before, after, known);
         // Someone with a partial preview may not know that anyone was waiting.
-        var settled = partial ? List.<String>of() : History.settled(before, after, change.answered(before), date).stream().map(after::describe).toList();
-        // The policy as it was, because nothing else above says what an edit to it writes over.
-        var old = change instanceof Change.SavePolicy(var saved) ? before.rules().stream().filter(r -> r.id().equals(saved.id())).findFirst()
-                .map(r -> List.of(PolicyText.of(r, before, documents), r.enabled())) : Optional.empty();
-        var token = digest(change, effects, edits, waiting, settled, Optional.ofNullable(policy), blocked, bypassed, Optional.ofNullable(removal), old, Optional.ofNullable(nonce));
+        var ended = partial ? List.<Pending>of() : History.settled(before, after, change.answered(before), date);
+        var settled = ended.stream().map(after::describe).toList();
+        // Two different things can look the same in words, so this also covers the ids and values behind them.
+        var behind = new ArrayList<Object>(List.of(replaced(change, before), ended, gone.stream().map(Rule::id).toList()));
+        rule.ifPresent(r -> behind.add(logic(r, after, documents, partial)));
+        if (change instanceof Change.SavePolicy(var saved)) before.rules().stream().filter(r -> r.id().equals(saved.id())).findFirst()
+                .ifPresent(r -> behind.add(List.of(PolicyText.of(r, before, documents), r.enabled(), logic(r, before, documents, partial))));
+        var token = Fingerprint.of(change, effects, edits, waiting, settled, policy, blocked, bypassed, removal, nonce, behind);
         return new Preview(List.copyOf(effects), edits, waiting, settled, policy, blocked, bypassed, removal, partial, nonce, token);
+    }
+
+    /** Nobody is shown the id that a new person or document has for now. */
+    private static String shown(String id, String newId) { return id.equals(newId) ? Change.NEW : id; }
+
+    /** What an edit writes over, and only the parts that it writes itself. Whoever may make the edit may see all of this. */
+    private static List<Object> replaced(Change change, Company before) {
+        return switch (change) {
+            case Change.RenameCompany rename -> List.of(before.name());
+            case Change.SavePlace(var type, var id, var name, var parent, var head) when id.isPresent() ->
+                    List.of(type == ScopeType.DEPARTMENT ? before.departments().get(id.get()) : before.projects().get(id.get()));
+            case Change.SaveFact save when save.fact().isPresent() -> List.of(before.attributes().get(save.fact().get()),
+                    before.employees().entrySet().stream().filter(e -> e.getValue().mayRecord().contains(save.fact().get())).map(Map.Entry::getKey).collect(Collectors.toSet()));
+            case Change.SavePerson save when save.person().isPresent() -> {
+                var old = before.employees().get(save.person().get());
+                var records = new TreeMap<>(old.custom());
+                records.keySet().retainAll(save.recordedFacts(before));
+                yield List.of(old.name(), old.departments(), old.projects(), records);
+            }
+            case Change.SetGiving set -> List.of(before.employees().get(set.employee()).mayGive());
+            case Change.SaveDocument save when save.document().isPresent() -> List.of(before.resources().get(save.document().get()));
+            default -> List.of();
+        };
+    }
+
+    /**
+     * The exact logic of a policy. If it names a document that this person may not know about, or one that does not exist,
+     * they only get what the words say. The token would otherwise let them test which document it is.
+     */
+    private static List<Object> logic(Rule rule, Company company, Set<String> documents, boolean partial) {
+        return partial && PolicyText.hides(rule, company, documents) ? List.of() : List.of(rule.kind(), rule.applies(), rule.condition());
     }
 
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {
@@ -172,20 +208,5 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
                 .filter(e -> places.stream().noneMatch(p -> p.id().equals(e.getValue().owner()) && p.type().name().equals(e.getValue().ownerType().name())))
                 .filter(e -> company.oversees(employee, e.getKey(), date)).forEach(e -> rights.put("approve_access:" + e.getKey(), "approve_access:" + names.document(e.getKey())));
         return rights;
-    }
-
-    /** A fingerprint, not a secret. Permission is checked separately when the change is confirmed. The lengths keep the parts apart. */
-    static String digest(Object... parts) {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            for (var part : parts) {
-                var bytes = part.toString().getBytes(StandardCharsets.UTF_8);
-                digest.update((bytes.length + ":").getBytes(StandardCharsets.UTF_8));
-                digest.update(bytes);
-            }
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

@@ -103,7 +103,14 @@ function PersonForm({ id, person, company, propose, canEdit }: PeopleProps & { i
 export function parse(fact: Fact, text: string): unknown {
   if (text === '') return null;
   if (fact.type === 'BOOLEAN') return text === 'true';
-  return fact.type === 'NUMBER' ? Number(text) : text;
+  return fact.type === 'NUMBER' ? exact(text) : text;
+}
+
+/** JavaScript rounds a number with more than 15 digits without a word. This sends one that the server refuses instead. */
+function exact(text: string): number {
+  const number = Number(text);
+  const digits = text.replace(/e.*$/i, '').replace(/\D/g, '').replace(/^0+|0+$/g, '');
+  return Number.isFinite(number) && digits.length <= 15 && (number !== 0 || digits === '') ? number : Number.MAX_VALUE;
 }
 
 function Value({ fact, value, onChange }: { fact: Fact; value: string; onChange: (value: string) => void }) {

@@ -1,7 +1,9 @@
 package accessgraph.company;
 
 import java.math.BigDecimal;
+import java.sql.Types;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -14,6 +16,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +43,8 @@ class CompanyStoreTest {
     @Autowired CompanyStore store;
     @Autowired JdbcClient db;
     @Autowired TransactionTemplate transaction;
+    @Autowired CompanyService service;
+    @Autowired DataSource source;
 
     private final Company sample = SampleCompany.create();
     private final UUID first = UUID.randomUUID(), second = UUID.randomUUID();
@@ -376,6 +382,37 @@ class CompanyStoreTest {
         lastUsed(second, "2 hours");
         store.deleteUnused(0);
         assertEquals(false, exists(second));
+    }
+
+    /** Someone who changes or resets a company is using it. */
+    @Test
+    void aChangeAndAResetCountAsUse() {
+        lastUsed(first, "31 days");
+        lastUsed(second, "31 days");
+        service.reset(first);
+        var change = new Change.RenameCompany("Another name");
+        service.confirm(second, "bob", change, null, service.preview(second, "bob", change).token());
+        store.deleteUnused(100_000);
+        assertEquals(List.of(true, true), List.of(exists(first), exists(second)));
+    }
+
+    /** What the public database went through. An entry from before keeps its text, and a policy keeps its name. */
+    @Test
+    void theLatestMigrationKeepsWhatIsThere() {
+        var schema = "upgrade_" + first.toString().replace("-", "");
+        var flyway = Flyway.configure().dataSource(source).schemas(schema);
+        try {
+            flyway.target("11").load().migrate();
+            db.sql("INSERT INTO " + schema + ".simulations (simulation_id, name) VALUES (:s, 'Old')").param("s", first).update();
+            for (var names : Arrays.asList("Omar, Hana", null)) db.sql("INSERT INTO " + schema + ".history (simulation_id, actor_id, actor_name, stepped_in_for, kind, description) VALUES (:s, 'bob', 'Bob', :names, 'other', 'Something')")
+                    .param("s", first).param("names", names, Types.VARCHAR).update();
+            db.sql("INSERT INTO " + schema + ".policies (simulation_id, policy_id, name, kind, enabled, position, applies, condition) VALUES (:s, 'old', 'Old name', 'grant', true, 1, '{}', '{}')").param("s", first).update();
+            flyway.target("latest").load().migrate();
+            assertEquals(Arrays.asList("{\"Omar, Hana\"}", null), db.sql("SELECT CAST(stepped_in_for AS text) FROM " + schema + ".history ORDER BY event_id").query(String.class).list());
+            assertEquals(1, db.sql("SELECT count(*) FROM " + schema + ".policies WHERE name = 'Old name' AND title IS NULL").query(Integer.class).single());
+        } finally {
+            db.sql("DROP SCHEMA IF EXISTS " + schema + " CASCADE").update();
+        }
     }
 
     /** These bypass Java on purpose. The database must protect itself. */

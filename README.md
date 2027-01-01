@@ -109,7 +109,7 @@ Start a simulation, then use its id in every other request. The `View-As` header
 | `POST /{id}/changes/preview` | Show who would gain or lose access, and what an edit writes over |
 | `POST /{id}/changes` | Make a change, using the `token` from its preview, and the `nonce` if it adds something |
 
-A refused change returns 403 with the explanation, and an invalid one returns 400. A change that has to wait for another, such as removing a department's only manager, returns 409 and says what to do first. A confirmation also returns 409, and saves nothing, if the change would no longer do what the preview showed. Sending the same confirmation of an addition again succeeds and adds nothing. A hidden document gets the same answer as one that does not exist.
+A refused change returns 403 with the explanation, and an invalid one returns 400. A change that has to wait for another, such as removing a department's only manager, returns 409 and says what to do first. A confirmation also returns 409, and saves nothing, if the change would no longer do what the preview showed. Sending the same confirmation of an addition again succeeds and adds nothing, as long as the person still has the right. A hidden document gets the same answer as one that does not exist.
 
 </details>
 

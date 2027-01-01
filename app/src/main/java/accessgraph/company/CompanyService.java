@@ -56,6 +56,7 @@ public class CompanyService {
     @Transactional
     public void reset(UUID simulation) {
         store.lock(simulation);
+        store.touch(simulation);
         store.replace(simulation, SampleCompany.create());
     }
 
@@ -152,7 +153,7 @@ public class CompanyService {
 
     /** Nobody can aim for the id of something that exists, because they would have to find a number that leads to it. */
     private static String newId(UUID simulation, String actor, Change change, UUID nonce, String token) {
-        var hash = Preview.digest(simulation, actor, change, nonce, token);
+        var hash = Fingerprint.of(simulation, actor, change, nonce, token);
         // Written like any other random id, with the marks that say so.
         return hash.substring(0, 8) + "-" + hash.substring(8, 12) + "-8" + hash.substring(13, 16) + "-a" + hash.substring(17, 20) + "-" + hash.substring(20, 32);
     }
@@ -203,9 +204,11 @@ public class CompanyService {
             var active = company.rulesNaming(target.type(), target.id()).stream().filter(Rule::enabled).map(r -> "“" + company.nameFor(r, actor, today) + "”").toList();
             if (!active.isEmpty()) throw new IllegalStateException("Turn off " + Company.list(active) + " first. " + (active.size() == 1 ? "It names" : "They name") + " this " + target.type().word());
         });
-        var after = change.applyTo(company, new Change.Context(actor, today, Change.NEW)).settled(today);
+        // Nothing can have this id or name it, because the number in it was just made. A fixed one could be taken.
+        var newId = Change.NEW + ":" + nonce;
+        var after = change.applyTo(company, new Change.Context(actor, today, newId)).settled(today);
         if (change instanceof Change.SavePlace save && save.head().isPresent()) {
-            var role = Company.headOf(new Place(save.type(), Change.NEW));
+            var role = Company.headOf(new Place(save.type(), newId));
             if (!after.decidesAlone(actor, role, today)) throw new IllegalStateException("Only " + approvers(after, role, today) + " can choose its head");
         }
         limit("departments", MAX_DEPARTMENTS, company.departments().size(), after.departments().size());
@@ -221,7 +224,7 @@ public class CompanyService {
         var vacant = after.withoutHead().stream().filter(place -> !before.contains(place)).map(after::nameOf).sorted().toList();
         if (!vacant.isEmpty()) throw new IllegalStateException(Company.list(vacant) + " would have nobody in charge. Make someone else "
                 + (vacant.size() == 1 ? "its head" : "their head") + " first");
-        return Preview.of(change, company, after, actor, today, nonce);
+        return Preview.of(change, company, after, actor, today, nonce, newId);
     }
 
     private static String approvers(Company company, RoleAssignment role, LocalDate date) {
