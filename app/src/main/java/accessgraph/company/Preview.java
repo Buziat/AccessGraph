@@ -100,15 +100,18 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
         var ended = partial ? List.<Pending>of() : History.settled(before, after, change.answered(before), date);
         var settled = ended.stream().map(after::describe).toList();
         // Two different things can look the same in words, so this also covers the ids and values behind them.
-        var behind = new ArrayList<Object>(List.of(replaced(change, before), ended, gone.stream().map(Rule::id).toList()));
+        var behind = new ArrayList<Object>(List.of(replaced(change, before), Set.copyOf(ended), gone.stream().map(Rule::id).toList()));
         rule.ifPresent(r -> behind.add(logic(r, after, documents, partial)));
         if (change instanceof Change.SavePolicy(var saved)) before.rules().stream().filter(r -> r.id().equals(saved.id())).findFirst()
                 .ifPresent(r -> behind.add(List.of(PolicyText.of(r, before, documents), r.enabled(), logic(r, before, documents, partial))));
-        var token = Fingerprint.of(change, effects, edits, waiting, settled, policy, blocked, bypassed, removal, nonce, behind);
+        // The order depends on ids, and a new thing has another one here than when it is saved.
+        var unordered = effects.stream().map(e -> new Effect(e.employee(), e.name(), e.document(), e.documentName(),
+                e.gained().stream().sorted().toList(), e.lost().stream().sorted().toList())).collect(Collectors.toSet());
+        var token = Fingerprint.of(change, unordered, edits, waiting, settled, policy, blocked, bypassed, removal, nonce, behind);
         return new Preview(List.copyOf(effects), edits, waiting, settled, policy, blocked, bypassed, removal, partial, nonce, token);
     }
 
-    /** Nobody is shown the id that a new person or document has for now. */
+    /** The id of a new person or document is not shown. While it is previewed, the id is not even the one it will get. */
     private static String shown(String id, String newId) { return id.equals(newId) ? Change.NEW : id; }
 
     /** What an edit writes over, and only the parts that it writes itself. Whoever may make the edit may see all of this. */
@@ -132,11 +135,11 @@ public record Preview(List<Effect> effects, List<String> edits, List<Waiting> wa
     }
 
     /**
-     * The exact logic of a policy. If it names a document that this person may not know about, or one that does not exist,
-     * they only get what the words say. The token would otherwise let them test which document it is.
+     * The exact logic of a policy. With a partial preview, a document that this person may not know about stays out of it.
+     * The token would otherwise let them test which document it is.
      */
     private static List<Object> logic(Rule rule, Company company, Set<String> documents, boolean partial) {
-        return partial && PolicyText.hides(rule, company, documents) ? List.of() : List.of(rule.kind(), rule.applies(), rule.condition());
+        return partial ? List.of(PolicyText.of(rule, company, documents), PolicyText.values(rule, company, documents)) : List.of(rule.kind(), rule.applies(), rule.condition());
     }
 
     private static List<Blocked> blocked(Rule rule, Company company, LocalDate date) {

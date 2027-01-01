@@ -46,17 +46,21 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
         return new PolicyText(hidden ? "A policy about a document that is hidden from you or does not exist" : rule.name(), rule.kind(), applies, condition);
     }
 
-    /** Whether the policy names a document that is not one of these. That says nothing about whether it exists. */
-    static boolean hides(Rule rule, Company company, Set<String> visible) {
+    /**
+     * The exact values behind the words, in the same order. Each document that is not one of the visible ones is empty, and
+     * so says nothing about which one it is or whether it exists.
+     */
+    static List<Optional<Object>> values(Rule rule, Company company, Set<String> visible) {
         var renderer = new Renderer(company, visible);
         renderer.lines(rule.applies());
         renderer.lines(rule.condition());
-        return renderer.hides;
+        return renderer.values;
     }
 
     private static final class Renderer {
         private final Company company;
         private final Set<String> visible;
+        private final List<Optional<Object>> values = new ArrayList<>();
         private boolean hides;
         /** The list whose items are being looked at. Comparing something with an item compares it with this. */
         private Operand list;
@@ -86,7 +90,7 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
         private List<String> items(String start, Operand items, Expression condition) {
             var outer = list;
             list = items;
-            // If anything treats them as documents, so does this..
+            // If anything treats them as documents, so does this.
             var compared = comparedWithItem(condition).toList();
             var document = new Attribute("resource.id");
             var other = compared.contains(document) ? document : compared.isEmpty() ? null : compared.getFirst();
@@ -161,13 +165,14 @@ public record PolicyText(String name, Kind kind, String applies, String conditio
         }
 
         private String value(Object value, Operand other) {
-            if (value instanceof Boolean yes) return yes ? "yes" : "no";
-            if (!(value instanceof String id)) return value.toString();
             var about = switch (other instanceof Item ? list : other) {
                 case Attribute(var name) -> name;
                 case ItemField(var name) -> "item." + name;
                 case null, default -> "";
             };
+            values.add(about.equals("resource.id") && !visible.contains(value) ? Optional.empty() : Optional.of(value));
+            if (value instanceof Boolean yes) return yes ? "yes" : "no";
+            if (!(value instanceof String id)) return value.toString();
             return switch (about) {
                 case "item.role" -> named(company.roles().get(id), id);
                 case "user.id", "request.role_givers", "request.recorders", "request.in_charge", "request.higher_up" ->

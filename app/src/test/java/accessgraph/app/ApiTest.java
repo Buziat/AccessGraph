@@ -1351,6 +1351,24 @@ class ApiTest {
             assertEquals("[\"Changed the policy “A policy about a document that is hidden from you or does not exist”, now called “Peek”\"]", shown.body().get("edits").toString());
             assertTrue(!shown.body().toString().toLowerCase().contains("forecast"), shown.body()::toString);
         }
+        // She is told when a document that she can see is swapped in such a policy, and not when a hidden one is.
+        for (int i = 0; i < 2; i++) expectChange(204, "bob", document(null, "Notes", "public"));
+        var notes = send("GET", simulation + "/administration", "maya", null).body().get("documentNames").properties().stream()
+                .filter(e -> e.getValue().stringValue().equals("Notes")).map(Map.Entry::getKey).toList();
+        var both = """
+                {"name": "Both", "kind": "grant", "enabled": false,
+                 "applies": {"type": "compare", "left": {"attribute": "resource.id"}, "operator": "in", "right": {"value": ["HIDDEN", "SEEN"]}},
+                 "condition": {"type": "has_items", "list": {"value": [true]}}}""";
+        expectChange(204, "bob", policy("both", both.replace("HIDDEN", "forecast").replace("SEEN", notes.get(0))));
+        var replaces = allow("Peek", "nobody", "discover").replace("nobody-discover", "both");
+        var token = preview("maya", replaces).body().get("token");
+        for (var other : List.of("hermes-plan", "nonsense")) {
+            expectChange(204, "bob", policy("both", both.replace("HIDDEN", other).replace("SEEN", notes.get(0))));
+            assertEquals(token, preview("maya", replaces).body().get("token"), other);
+        }
+        expectChange(204, "bob", policy("both", both.replace("HIDDEN", "forecast").replace("SEEN", notes.get(1))));
+        assertEquals(409, confirm("maya", replaces, token.stringValue()).status());
+
         // A written list hides its documents too.
         var list = """
                 {"name": "About the Sales Forecast", "kind": "grant", "enabled": false,
@@ -1707,6 +1725,24 @@ class ApiTest {
         assertEquals(old.get("edits"), preview("bob", replaced).body().get("edits"));
         assertEquals(409, confirm("bob", replaced, old).status());
         assertEquals(409, confirm("bob", on, oldOn).status());
+    }
+
+    /** Adding something a second time with an old confirmation works after it was removed, and only if it still does the same. */
+    @Test
+    void anOldConfirmationCannotGiveMoreThanItShowed() throws Exception {
+        var zoe = person(null, "Zoë", "sales", "{\"training_completed\":true}");
+        var shown = preview("bob", zoe).body();
+        for (int round = 0; round < 2; round++) {
+            assertEquals(204, confirm("bob", zoe, shown).status());
+            var id = send("GET", simulation + "/people", null, null).body().valueStream().filter(p -> p.get("name").stringValue().equals("Zoë")).findFirst().orElseThrow().get("id").stringValue();
+            // In the second round, a policy names the person who is about to go.
+            if (round == 1) expectChange(204, "bob", allow("Zoë inspects", id, "inspect_access"));
+            expectChange(204, "bob", "{\"type\":\"remove_person\",\"person\":\"" + id + "\"}");
+        }
+        assertEquals(409, confirm("bob", zoe, shown).status());
+        // Whatever is added, and wherever its id comes in the order, the token of a fresh preview is right.
+        for (int i = 0; i < 6; i++) for (var add : List.of(person(null, "Yan", "sales", "{\"training_completed\":true}"), document(null, "Notes", "internal"), place("department", null, "Place " + i, "engineering", "hana"),
+                fact(null, "Fact " + i, "NUMBER", "[]", "[\"hana\",\"omar\"]"))) expectChange(204, "bob", add);
     }
 
     /** What a preview calls a new thing is also a possible id of something that exists. */

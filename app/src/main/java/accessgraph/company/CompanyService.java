@@ -62,8 +62,13 @@ public class CompanyService {
 
     /** Shows what a change would do without making it. */
     public Preview preview(UUID simulation, String actor, Change change) {
-        return check(store.load(simulation), actor, change, change.adds() ? UUID.randomUUID() : null);
+        var nonce = change.adds() ? UUID.randomUUID() : null;
+        // Nothing can have this id or name it, because the number in it was just made. A fixed one could be taken.
+        return check(store.load(simulation), actor, change, nonce, Change.NEW + ":" + nonce, LocalDate.now()).preview();
     }
+
+    /** The company as it would be afterwards, and what a person may know about that. */
+    private record Checked(Company after, Preview preview) {}
 
     /**
      * Makes a previewed change. The effects are worked out again under the lock. If they are no longer the ones
@@ -75,17 +80,20 @@ public class CompanyService {
         if (change.adds() != (nonce != null)) throw new IllegalArgumentException(change.adds() ? "Missing nonce" : "Only an addition has a nonce");
         store.lock(simulation);
         store.touch(simulation);
+        var today = LocalDate.now();
         var company = store.load(simulation);
         var newId = nonce == null ? null : newId(simulation, actor, change, nonce, token);
         if (newId != null && change.added(company, newId)) {
-            requireRights(company, actor, change, LocalDate.now());
+            requireRights(company, actor, change, today);
             return;
         }
-        if (!check(company, actor, change, nonce).token().equals(token))
+        // With the real id. If the thing was there before and was removed again, a policy could still name it.
+        var checked = check(company, actor, change, nonce, newId, today);
+        if (!checked.preview().token().equals(token))
             throw new IllegalStateException("The effects are no longer the ones you were shown. Preview the change again");
         if (store.countHistory(simulation) >= MAX_HISTORY)
             throw new IllegalStateException("This company has reached the demo's limit of " + MAX_HISTORY + " changes. Reset it to continue");
-        var after = change.applyTo(company, new Change.Context(actor, LocalDate.now(), newId)).settled(LocalDate.now());
+        var after = checked.after();
         store.removePolicies(simulation, company.rules().stream().map(Rule::id).filter(id -> after.rules().stream().noneMatch(r -> r.id().equals(id))).toList());
         switch (change) {
             case Change.RenameCompany rename -> store.rename(simulation, after.name());
@@ -197,15 +205,12 @@ public class CompanyService {
     }
 
     /** Checks everything about a change and works out its effects. */
-    private static Preview check(Company company, String actor, Change change, UUID nonce) {
-        var today = LocalDate.now();
+    private static Checked check(Company company, String actor, Change change, UUID nonce, String newId, LocalDate today) {
         requireRights(company, actor, change, today);
         change.removes().ifPresent(target -> {
             var active = company.rulesNaming(target.type(), target.id()).stream().filter(Rule::enabled).map(r -> "“" + company.nameFor(r, actor, today) + "”").toList();
             if (!active.isEmpty()) throw new IllegalStateException("Turn off " + Company.list(active) + " first. " + (active.size() == 1 ? "It names" : "They name") + " this " + target.type().word());
         });
-        // Nothing can have this id or name it, because the number in it was just made. A fixed one could be taken.
-        var newId = Change.NEW + ":" + nonce;
         var after = change.applyTo(company, new Change.Context(actor, today, newId)).settled(today);
         if (change instanceof Change.SavePlace save && save.head().isPresent()) {
             var role = Company.headOf(new Place(save.type(), newId));
@@ -224,7 +229,7 @@ public class CompanyService {
         var vacant = after.withoutHead().stream().filter(place -> !before.contains(place)).map(after::nameOf).sorted().toList();
         if (!vacant.isEmpty()) throw new IllegalStateException(Company.list(vacant) + " would have nobody in charge. Make someone else "
                 + (vacant.size() == 1 ? "its head" : "their head") + " first");
-        return Preview.of(change, company, after, actor, today, nonce, newId);
+        return new Checked(after, Preview.of(change, company, after, actor, today, nonce, newId));
     }
 
     private static String approvers(Company company, RoleAssignment role, LocalDate date) {
