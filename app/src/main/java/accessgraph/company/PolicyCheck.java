@@ -11,6 +11,7 @@ import accessgraph.Expression;
 import accessgraph.Expression.*;
 import accessgraph.company.AttributeDefinition.Type;
 import accessgraph.company.Company.Rule;
+import accessgraph.company.Company.ScopeType;
 import static java.util.Map.entry;
 
 /**
@@ -73,6 +74,60 @@ final class PolicyCheck {
             entry("request.date", Shape.of(Type.DATE)));
 
     static Set<String> facts() { return FACTS.keySet(); }
+
+    /**
+     * What a policy can name by its id, and the facts that hold such an id. An owner and a role's scope can be either
+     * kind of place, so those count as both.
+     */
+    enum Named {
+        DEPARTMENT("user.departments", "resource.departments", "resource.owner_departments", "resource.department_paths", "resource.owner", "item.scope"),
+        PROJECT("user.projects", "resource.projects", "request.project", "resource.owner", "item.scope"),
+        DOCUMENT("resource.id"),
+        FACT("request.fact");
+
+        private final Set<String> facts;
+
+        Named(String... facts) { this.facts = Set.of(facts); }
+
+        static Named of(ScopeType type) { return type == ScopeType.DEPARTMENT ? DEPARTMENT : PROJECT; }
+
+        String word() { return name().toLowerCase(); }
+    }
+
+    /** Whether any part of the policy names this. A policy names a fact about people also by using it. */
+    static boolean names(Rule rule, Named type, String id) {
+        return names(rule.applies(), type, id, null) || names(rule.condition(), type, id, null);
+    }
+
+    /** The list is the one whose items this part looks at, if there is one. */
+    private static boolean names(Expression node, Named type, String id, Operand list) {
+        return switch (node) {
+            case And and -> and.children().stream().anyMatch(child -> names(child, type, id, list));
+            case Or or -> or.children().stream().anyMatch(child -> names(child, type, id, list));
+            case Not not -> names(not.child(), type, id, list);
+            case AnyItem any -> uses(any.list(), type, id) || names(any.condition(), type, id, any.list());
+            case EveryItem every -> uses(every.list(), type, id) || names(every.condition(), type, id, every.list());
+            case HasItems has -> uses(has.list(), type, id);
+            case Compare c -> {
+                var left = c.left() instanceof Item ? list : c.left();
+                var right = c.right() instanceof Item ? list : c.right();
+                yield uses(left, type, id) || uses(right, type, id) || compares(left, right, type, id) || compares(right, left, type, id);
+            }
+        };
+    }
+
+    private static boolean uses(Operand operand, Named type, String id) {
+        return type == Named.FACT && operand instanceof Attribute(var name) && name.equals(CUSTOM + id);
+    }
+
+    private static boolean compares(Operand fact, Operand value, Named type, String id) {
+        var name = switch (fact) {
+            case Attribute attribute -> attribute.name();
+            case ItemField field -> "item." + field.name();
+            case null, default -> "";
+        };
+        return type.facts.contains(name) && value instanceof Literal(var written) && (written.equals(id) || written instanceof List<?> ids && ids.contains(id));
+    }
 
     private final Map<String, AttributeDefinition> attributes;
     private final Set<String> dependencies = new HashSet<>();

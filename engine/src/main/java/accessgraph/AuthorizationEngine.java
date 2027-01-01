@@ -16,13 +16,16 @@ public final class AuthorizationEngine {
     /** Waived means that the requirement was not met and an exception lets this one request past it. */
     public enum Outcome { PASSED, FAILED, UNKNOWN_TARGET, UNKNOWN_CONDITION, NOT_APPLICABLE, SKIPPED, WAIVED }
 
-    public record Policy<T>(String name, Kind kind, Function<T, Truth> applies,
+    /** The id tells two policies with the same name apart. */
+    public record Policy<T>(String id, String name, Kind kind, Function<T, Truth> applies,
                             Function<T, Truth> condition, boolean waived) {
+        /** A policy whose name is its id. */
         public Policy(String name, Kind kind, Function<T, Truth> applies, Function<T, Truth> condition) {
-            this(name, kind, applies, condition, false);
+            this(name, name, kind, applies, condition, false);
         }
 
         public Policy {
+            Objects.requireNonNull(id);
             if (Objects.requireNonNull(name).isBlank()) throw new IllegalArgumentException("Empty name");
             Objects.requireNonNull(kind);
             Objects.requireNonNull(applies);
@@ -48,7 +51,7 @@ public final class AuthorizationEngine {
         }
     }
 
-    public record Check(String name, Kind kind, Outcome outcome) {}
+    public record Check(String id, String name, Kind kind, Outcome outcome) {}
     public record Result(Decision decision, List<Check> trace) {
         public Result { trace = List.copyOf(trace); }
     }
@@ -67,7 +70,7 @@ public final class AuthorizationEngine {
         for (var rule : rules) {
             if (rule.kind() != Kind.REQUIREMENT) continue;
             var outcome = rule.check(request);
-            trace.add(new Check(rule.name(), rule.kind(), outcome));
+            trace.add(new Check(rule.id(), rule.name(), rule.kind(), outcome));
             if (blocks(outcome)) blocked = true;
         }
 
@@ -76,7 +79,7 @@ public final class AuthorizationEngine {
             if (rule.kind() != Kind.GRANT) continue;
             boolean skip = mode == Mode.STANDARD && (blocked || matched);
             var outcome = skip ? Outcome.SKIPPED : rule.check(request);
-            trace.add(new Check(rule.name(), rule.kind(), outcome));
+            trace.add(new Check(rule.id(), rule.name(), rule.kind(), outcome));
             if (outcome == Outcome.PASSED) matched = true;
         }
         return new Result(!blocked && matched ? Decision.PERMIT : Decision.DENY, trace);

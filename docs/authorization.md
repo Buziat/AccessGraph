@@ -84,7 +84,9 @@ The accepted cost is that a name can reveal a secret. A sensitive document is vi
 The server enforces this. The only way to change a company is to send back the token from a preview. Resetting a simulation is a control for the visitor and has no preview.
 
 - **Real decisions.** A preview applies the change to a copy and asks the engine about every person, document and action, before and after.
-- **What was shown is what happens.** The token is a fingerprint of the change and its effects. Confirming works out the effects again under the lock. If someone else's change has altered them, nothing is saved and the page shows the new effects. An unrelated change does not get in the way.
+- **An edit shows what it writes over.** The preview lists the old and the new value of everything the edit itself changes, such as “Took Hana out of Hermes”. Someone whose form has been open for a while sees what it would undo.
+- **What was shown is what happens.** The token is a fingerprint of the change, those edits and the effects. Confirming works them out again under the lock. If someone else's change has altered them, nothing is saved and the page shows what is different now. An unrelated change does not get in the way.
+- **Confirming twice adds one thing.** If the answer to a confirmation gets lost, the page can send it again. The preview of an addition contains a random number, and the server makes the id of the new thing from the company, the person, the change, that number and the token. If the id is already taken, this same confirmation took it, and the second one does nothing. Adding a second thing on purpose starts with a new preview. One case is not covered: a repeat that arrives after the new thing was removed again adds it once more.
 - **Limited rights.** A preview for someone who may not inspect access is partial. Section 8 describes it.
 
 Two limits apply. A preview covers access today, not what a change makes possible later. Making Henry lead of Hermes changes nothing while his training record is missing, and lets him approve once it is complete. The work also grows with the number of people times documents, so a large company would need a faster method.
@@ -95,8 +97,10 @@ Two limits apply. A preview covers access today, not what a change makes possibl
 
 - **The preview always says that it is partial.** Saying so only when something was left out would reveal that something was.
 - **The token covers only what was shown.** A token for all effects would let someone test guesses about a hidden document against it. It would also change when a hidden effect changed.
+- **Edits are shown, and what follows from them is not.** They see the values that they write over. They are not told that a request or an exception for a document ends, because that could be a hidden one.
 - **The screens load only what is needed.** Hidden documents and policies are not sent to the browser. A hidden document cannot be edited, and trying gives the same answer as for one that does not exist.
-- **New ids are random.** A chosen id could collide with a hidden document and reveal it.
+- **Nobody chooses the id of a new thing.** A chosen id could collide with a hidden document and reveal it. Policies sent as logic are the exception, and those cannot use an id that looks like the server's own.
+- **Recording takes the right for every fact that is named,** even if its value would stay the same. Otherwise someone could try values until one is accepted, and so learn what is recorded.
 
 The accepted cost is that a limited administrator can give access without knowing it. Someone with full rights has to notice, which is one purpose of the planned audit log. One small leak remains. Removing a person who owns a document is refused, which tells a limited administrator that the person owns something.
 
@@ -220,8 +224,10 @@ The accepted cost is that some policies do not fit a sentence, such as one that 
 - **"Only … can see" also limits reading and approving.** Whoever can use a document can see it, so limiting sight alone would hide nothing.
 - **Leads and managers of a project approve for that project.** For a document that two projects share, a role in one does not approve on behalf of the other.
 - **The same policy cannot be added twice.** Turning one copy off would otherwise appear to do nothing.
-- **Policies do not reveal hidden documents.** Someone who may edit policies and may not inspect access sees neither the document’s name nor the policy’s, because the policy’s name contains it.
-- **A policy is turned off, not deleted.** It can be turned on again, and the history stays complete. The exception is a policy about a fact that is removed, described in section 15.
+- **Policies do not reveal hidden documents.** Someone who may edit policies and may not inspect access sees neither the document’s name nor the policy’s, because the policy’s name contains it. They do see that the policy exists, whether it is on, and the rest of its logic.
+- **The sentence follows new names.** It is stored with the policy, and its words are made from the current names. Renaming Kiwi also renames the policies about it. Entries in the history keep the old name. A policy sent as logic keeps the name it was given.
+- **A policy is turned off, not deleted.** It can be turned on again, and the history stays complete. The exception is a policy that names something that is removed.
+- **What an active policy names cannot be removed.** That goes for departments, projects, documents and facts, and the message says which policy to turn off first. Once it is off, both go together, the preview says so, and it takes the right to edit policies as well.
 
 ## 14. An approved request opens one document for one person
 
@@ -239,6 +245,8 @@ The accepted cost is that exceptions pile up. Nobody remembers one, and it stays
 - **The people in charge of the owner answer.** This is the order from Step 19. Someone's own document is theirs to share first, and then their managers'. An approver has to be able to see the document.
 - **Bypassing takes a right of its own,** `bypass_rules`. Only administrators have it. A policy could give it to others, and the sample company has none. It once had one for department managers, switched off, which visitors did not understand. A request that would bypass a rule skips anyone without this right and goes to the next person who has it, or to an administrator.
 - **Nobody answers their own request.** An administrator can, because there may be nobody else, and the history shows it.
+- **A request ends once it is not needed.** If Henry waits for an exception and his training is recorded, he can read the document without one. The same change closes his request, and the history says why. No exception is left behind.
+- **Everyone keeps sight of their own requests.** They can take one back even without any rights. If the document has been hidden from them since, the request no longer names it.
 - **Asking never reveals a document.** Asking for a hidden document gets the same answer as asking for one that does not exist.
 - **The explanation stays honest.** A bypassed rule is shown as not met, with an exception. It is never shown as met.
 
@@ -259,7 +267,8 @@ The accepted cost is work. Someone has to choose recorders for every fact and ke
 - **No record is not the same as no.** Both fail a rule, and the explanation says which it was. A new "Only" policy therefore refuses everyone until their record exists, and the preview names them first.
 - **A fact is yes or no, one of several choices, a number or a date.** The type cannot change later, because nothing says what an old value would mean as another type.
 - **A choice stays while someone has it on record or a policy names it.**
-- **Removing a fact never changes access to a document.** An active policy that uses the fact blocks the removal and is named. Once it is off, the fact, every record of it and the policy go together, and the preview says so. That takes the right to edit policies as well.
+- **Removing a fact never changes access to a document.** An active policy that uses the fact or says who may record it blocks the removal, as section 13 describes. Every record of the fact goes with it, and the preview says how many.
+- **A number has one form.** 5.0 is stored and compared as 5, and a number may have up to 15 digits, at most six of them after the decimal point.
 
 ## 16. The map shows every way to a document
 
@@ -315,7 +324,7 @@ The accepted cost shows when someone has to go at once. Maya may remove people, 
 
 - **The head joins it.** A project’s documents are for its members, so a lead from outside could approve and not read.
 - **Choosing the head needs the usual approval.** Adding a place takes the right to edit the organization, the right to give out the role and a position above the new place. Otherwise adding a department would be a way around Step 20.
-- **Only an empty place can be removed.** Departments, projects and documents inside it move or go first, because the system would only be guessing where they belong. Members, roles and requests go with it.
+- **Only an empty place can be removed.** Departments, projects and documents inside it move or go first, because the system would only be guessing where they belong. Members, roles and requests go with it. An active policy that names it has to be turned off first.
 - **No two places share a name.** A preview names the places that someone gains or loses, so two called Backend would look like one.
 - **Limits.** A company has at most 24 departments, 15 projects and six departments inside each other.
 

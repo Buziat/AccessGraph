@@ -59,7 +59,9 @@ The [first migration](../app/src/main/resources/db/migration/V1__company.sql) cr
 - Every key starts with the simulation, so a foreign key cannot point into another visitor's company.
 - A resource has three optional owner columns and a check that exactly one is filled. Each column is a real foreign key, which a single owner column with a type could not be.
 - A role assignment refers to a role's id. Renaming a role does not affect policies.
-- The database refuses to delete a department, project or role that is in use. Deleting a simulation removes resources first, then users, then the rest.
+- The database refuses to delete a department, project or role that is in use. Deleting a simulation removes resources first, then users, then the rest. Resetting one replaces what belongs to it and keeps its own row, so a page that is open never finds the company missing.
+- A policy written as a sentence also stores the sentence. Its name is made from that whenever the company is loaded.
+- Java decides which exceptions and requests a change ends, and the database saves the result. The rule exists once.
 
 ## Consistency under concurrent changes
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { AccessMap, Check, Connection, MapDocument, Route } from './api';
-import { BOX, edges, layout, strongest, what, why } from './map';
+import { BOX, edges, layout, spoken, strongest, what, why } from './map';
 
 const connection = (id: string, type: Connection['type'] = 'PROJECT'): Connection => ({ id, type, name: id.toUpperCase() });
 const route = (via: string | null, action: Route['action'], more: Partial<Route> = {}): Route => ({ action, policy: 'P', via, with: [], relation: null, allowed: true, rules: [], ...more });
@@ -107,4 +107,12 @@ test('no boxes overlap, and lines to connections stay clear of other boxes', () 
     expect(layout(m, all)).toEqual(shown);
   }
   expect(problems).toEqual([]);
+});
+
+test('a spoken line has one full stop after each part', () => {
+  const line = { symbol: '✓', text: 'Can read: “Team” allows it.', tone: 'good' } as const;
+  expect(spoken({ title: 'Backend to API Design', lines: [line], note: 'Backend owns it.' })).toBe(
+    'Backend to API Design. Can read: “Team” allows it. Backend owns it.',
+  );
+  expect(spoken({ title: 'Backend', lines: [] })).toBe('Backend.');
 });

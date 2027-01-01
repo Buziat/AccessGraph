@@ -66,9 +66,11 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
      * visitor may make every change without approval, and has no documents because they do not work there.
      */
     public static final String VISITOR = "visitor";
-    /** The roles that put someone in charge of a department or project. */
     /** Shown wherever this is the reason. It is not a policy, so nobody can switch it off. */
     static final String ADMINISTRATOR_RULE = "Is admin";
+    /** Stands for a check that is not a policy. No policy can have this id. */
+    private static final String BUILT_IN = "built-in:";
+    /** The roles that put someone in charge of a department or project. */
     private static final String MANAGER = "manager", LEAD = "lead";
 
     public enum ScopeType { COMPANY, DEPARTMENT, PROJECT }
@@ -166,8 +168,32 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     public record Resource(String name, String type, String sensitivity, OwnerType ownerType, String owner,
                            Set<String> projects) {}
 
-    /** A disabled rule has no effect on decisions. It is still checked, so it is safe to enable later. */
-    public record Rule(String id, String name, Kind kind, boolean enabled, Expression applies, Expression condition) {}
+    /**
+     * A disabled rule has no effect on decisions. It is still checked, so it is safe to enable later. With a title, the
+     * name is made from what it mentions, so that it follows a rename. Otherwise it stays as someone wrote it.
+     */
+    public record Rule(String id, String name, Kind kind, boolean enabled, Expression applies, Expression condition, Optional<PolicyTitle> title) {
+        public Rule(String id, String name, Kind kind, boolean enabled, Expression applies, Expression condition) {
+            this(id, name, kind, enabled, applies, condition, Optional.empty());
+        }
+
+        Rule named(Names names) {
+            return title.map(t -> new Rule(id, t.words(names), kind, enabled, applies, condition, title)).orElse(this);
+        }
+
+        Rule switched(boolean on) { return new Rule(id, name, kind, on, applies, condition, title); }
+
+        boolean sameLogic(Rule other) { return kind == other.kind && applies.equals(other.applies) && condition.equals(other.condition); }
+
+        /** Whether someone edited nothing between these two. A title that follows a rename is not an edit. */
+        boolean unedited(Rule other) {
+            return enabled == other.enabled && sameLogic(other) && title.equals(other.title) && (title.isPresent() || name.equals(other.name));
+        }
+    }
+
+    /** Everything that the title of a policy can mention. */
+    record Names(Map<String, String> roles, Map<String, Department> departments, Map<String, Project> projects,
+                 Map<String, AttributeDefinition> attributes, Map<String, Resource> resources) {}
 
     /**
      * A document action names a resource. An administrative action concerns the whole company and names none.
@@ -207,8 +233,9 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         attributes = Map.copyOf(attributes);
         employees = Map.copyOf(employees);
         resources = Map.copyOf(resources);
-        rules = List.copyOf(rules);
         pending = Set.copyOf(pending);
+        var names = new Names(roles, departments, projects, attributes, resources);
+        rules = rules.stream().map(r -> r.named(names)).toList();
 
         if (employees.containsKey(VISITOR)) throw new IllegalArgumentException("This id is reserved");
         for (var id : departments.keySet()) path(departments, id);
@@ -260,6 +287,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
             throw new IllegalArgumentException("Already requested");
     }
 
+    Names names() { return new Names(roles, departments, projects, attributes, resources); }
+
     private static void checkExists(Ask ask, Map<String, Department> departments, Map<String, Project> projects, Map<String, String> roles) {
         switch (ask) {
             case Place(var type, var id) when type == ScopeType.DEPARTMENT -> find(departments, id);
@@ -282,18 +311,18 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         if (request.employee().equals(VISITOR)) {
             // No policy is asked. Seeing documents is part of managing them, and using one takes an employee.
             boolean mayDo = ADMINISTRATIVE_ACTIONS.contains(request.action()) || request.action().equals(DISCOVER);
-            return new Result(mayDo ? Decision.PERMIT : Decision.DENY, List.of(new Check("The visitor can change everything", Kind.GRANT, mayDo ? Outcome.PASSED : Outcome.FAILED)));
+            return new Result(mayDo ? Decision.PERMIT : Decision.DENY, List.of(new Check(BUILT_IN + VISITOR, "The visitor can change everything", Kind.GRANT, mayDo ? Outcome.PASSED : Outcome.FAILED)));
         }
         var facts = facts(request);
         // Being one meets every requirement and is a way to get access.
         if (isAdministrator(request.employee())) return new Result(Decision.PERMIT, Stream.of(Kind.REQUIREMENT, Kind.GRANT)
-                .map(kind -> new Check(ADMINISTRATOR_RULE, kind, Outcome.PASSED)).toList());
+                .map(kind -> new Check(BUILT_IN + ADMINISTRATOR, ADMINISTRATOR_RULE, kind, Outcome.PASSED)).toList());
 
         var exception = request.action().equals("read") ? employees.get(request.employee()).exceptions().get(request.resource().orElseThrow()) : null;
         var policies = new ArrayList<Policy<Facts>>();
-        for (var r : rules) if (r.enabled()) policies.add(new Policy<>(r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate,
+        for (var r : rules) if (r.enabled()) policies.add(new Policy<>(r.id(), r.name(), r.kind(), r.applies()::evaluate, r.condition()::evaluate,
                 exception != null && exception.contains(r.id()) && r.kind() == Kind.REQUIREMENT));
-        if (exception != null) policies.add(new Policy<>("Approved exception", Kind.GRANT, f -> Truth.TRUE, f -> Truth.TRUE));
+        if (exception != null) policies.add(new Policy<>(BUILT_IN + "exception", "Approved exception", Kind.GRANT, f -> Truth.TRUE, f -> Truth.TRUE, false));
         return AuthorizationEngine.evaluate(facts, policies, mode);
     }
 
@@ -516,25 +545,13 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return rules.stream().filter(r -> ids.contains(r.id())).map(r -> nameFor(r, viewer, date)).toList();
     }
 
-    /**
-     * An explanation as this person may see it. A policy's name can contain a document that is hidden from them. Such a
-     * policy is left out if it does not apply, and otherwise loses its name.
-     */
-    public Result explained(Result result, String viewer, LocalDate date) { return explained(result, unknownNames(viewer, date)); }
-
-    static Result explained(Result result, Map<String, String> unknown) {
-        return new Result(result.decision(), result.trace().stream()
-                .filter(c -> c.outcome() != Outcome.NOT_APPLICABLE || !unknown.containsKey(c.name()))
-                .map(c -> new Check(unknown.getOrDefault(c.name(), c.name()), c.kind(), c.outcome())).toList());
-    }
-
-    /** The names of policies that this person may not know, each with what they see instead. */
+    /** The ids of the policies whose names this person may not know, each with what they see instead. */
     Map<String, String> unknownNames(String viewer, LocalDate date) {
         var known = known(viewer, date);
         var unknown = new HashMap<String, String>();
         for (var rule : rules) {
             var name = PolicyText.of(rule, this, known).name();
-            if (!name.equals(rule.name())) unknown.put(rule.name(), name);
+            if (!name.equals(rule.name())) unknown.put(rule.id(), name);
         }
         return unknown;
     }
@@ -725,6 +742,14 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return withPending(pending.stream().filter(r -> !r.equals(declined)).toList());
     }
 
+    /** Ends the requests to read a document that its requester can read by now, whatever made that possible. */
+    Company settled(LocalDate date) {
+        var left = pending.stream().filter(r -> !(r.ask() instanceof Reading reading && canRead(reading, date))).toList();
+        return left.size() == pending.size() ? this : withPending(left);
+    }
+
+    boolean canRead(Reading reading, LocalDate date) { return allowed(reading.employee(), "read", reading.document(), date).isPresent(); }
+
     private Pending waiting(String employee, Ask ask) {
         return request(employee, ask).orElseThrow(() -> new IllegalStateException("This request is no longer waiting"));
     }
@@ -753,15 +778,17 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return new Company(name, departments, projects, roles, attributes, employees, changed, rules, pending);
     }
 
+    /** Also removes the policies that name it, like removing a fact. */
     public Company removeDocument(String id) {
         find(resources, id);
         var changed = new HashMap<>(resources);
         changed.remove(id);
+        var gone = goneWith(PolicyCheck.Named.DOCUMENT, id);
         return new Company(name, departments, projects, roles, attributes, updated(p -> {
-            var exceptions = new HashMap<>(p.exceptions());
+            var exceptions = new HashMap<>(withoutRules(p.exceptions(), gone));
             exceptions.remove(id);
             return exceptions;
-        }), changed, rules, pending.stream().filter(r -> !(r.ask() instanceof Reading reading && reading.document().equals(id))).collect(Collectors.toSet()));
+        }), changed, rules.stream().filter(r -> !gone.contains(r.id())).toList(), pending.stream().filter(r -> !(r.ask() instanceof Reading reading && reading.document().equals(id))).collect(Collectors.toSet()));
     }
 
     private Map<String, Employee> updated(Function<Employee, Map<String, Set<String>>> exceptions) {
@@ -777,10 +804,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         int index = rules.stream().map(Rule::id).toList().indexOf(rule.id());
         if (index < 0) changed.add(rule);
         else changed.set(index, rule);
-        boolean same = index >= 0 && rules.get(index).kind() == rule.kind() && rules.get(index).applies().equals(rule.applies())
-                && rules.get(index).condition().equals(rule.condition());
-        return new Company(name, departments, projects, roles, attributes, same ? employees : updated(p -> p.exceptions().entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().stream().filter(id -> !id.equals(rule.id())).collect(Collectors.toSet())))),
+        boolean same = index >= 0 && rules.get(index).sameLogic(rule);
+        return new Company(name, departments, projects, roles, attributes, same ? employees : updated(p -> withoutRules(p.exceptions(), Set.of(rule.id()))),
                 resources, changed, pending);
     }
 
@@ -799,7 +824,7 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         changed.put(id, fact);
         if (employees.values().stream().map(p -> p.custom().get(id)).anyMatch(value -> value != null && !fact.accepts(value)))
             throw new IllegalStateException("Someone still has a removed choice on record");
-        for (var rule : rulesUsing(id)) try {
+        for (var rule : rules) try {
             PolicyCheck.check(rule, changed);
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("A policy still uses a removed choice");
@@ -817,25 +842,34 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         return PolicyText.of(rule, this, known(employee, date)).name();
     }
 
-    /** The policies that look at this fact about a person, including the ones that are switched off. */
-    public List<Rule> rulesUsing(String fact) { return rules.stream().filter(r -> PolicyCheck.check(r, attributes).contains(fact)).toList(); }
+    /** The policies that name this department, project, document or fact, including the ones that are switched off. */
+    List<Rule> rulesNaming(PolicyCheck.Named type, String id) { return rules.stream().filter(r -> PolicyCheck.names(r, type, id)).toList(); }
 
     /**
-     * Removes the fact, what is recorded for it, and the policies that use it. Those must be switched off first, so
-     * removing a fact never changes what someone may do with a document.
+     * The policies that go away together with something they name. Those must be switched off first, so removing it
+     * never changes what someone may do with anything else.
      */
+    private Set<String> goneWith(PolicyCheck.Named type, String id) {
+        var naming = rulesNaming(type, id);
+        if (naming.stream().anyMatch(Rule::enabled)) throw new IllegalStateException("An active policy still names this " + type.word());
+        return naming.stream().map(Rule::id).collect(Collectors.toSet());
+    }
+
+    private static Map<String, Set<String>> withoutRules(Map<String, Set<String>> exceptions, Set<String> gone) {
+        return exceptions.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> without(e.getValue(), gone)));
+    }
+
+    /** Removes the fact, what is recorded for it, and the policies that use it. */
     public Company removeFact(String id) {
         find(attributes, id);
-        var using = rulesUsing(id);
-        if (using.stream().anyMatch(Rule::enabled)) throw new IllegalStateException("An active policy still uses this fact");
-        var gone = using.stream().map(Rule::id).collect(Collectors.toSet());
+        var gone = goneWith(PolicyCheck.Named.FACT, id);
         var changed = new HashMap<>(attributes);
         changed.remove(id);
         return new Company(name, departments, projects, roles, changed, people((person, p) -> {
             var custom = new HashMap<>(p.custom());
             custom.remove(id);
             return new Employee(p.name(), p.departments(), p.projects(), p.roles(), custom, p.mayGive(), without(p.mayRecord(), Set.of(id)),
-                    p.exceptions().entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> without(e.getValue(), gone))));
+                    withoutRules(p.exceptions(), gone));
         }), resources, rules.stream().filter(r -> !gone.contains(r.id())).toList(), pending);
     }
 
@@ -871,8 +905,8 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
     }
 
     /**
-     * Removes an empty department or project, with its roles, members and requests. Whatever is inside has to move first,
-     * because this could only guess where it belongs. The message names no document, since some can be hidden.
+     * Removes an empty department or project, with its roles, members, requests and the policies that name it. Whatever is
+     * inside has to move first, because this could only guess where it belongs. The message names no document, since some can be hidden.
      */
     public Company removePlace(Place place) {
         var name = nameOf(place);
@@ -883,14 +917,15 @@ public record Company(String name, Map<String, Department> departments, Map<Stri
         boolean owns = resources.values().stream().anyMatch(r -> r.owner().equals(place.id()) && r.ownerType().name().equals(place.type().name())
                 || place.type() == ScopeType.PROJECT && r.projects().contains(place.id()));
         if (owns) throw new IllegalStateException(name + " still has documents. Move or remove them first");
+        var gone = goneWith(PolicyCheck.Named.of(place.type()), place.id());
         var departments = new HashMap<>(this.departments);
         var projects = new HashMap<>(this.projects);
         (place.type() == ScopeType.DEPARTMENT ? departments : projects).remove(place.id());
         return new Company(this.name, departments, projects, roles, attributes, people((id, p) -> new Employee(p.name(),
                 place.type() == ScopeType.DEPARTMENT ? without(p.departments(), Set.of(place.id())) : p.departments(),
                 place.type() == ScopeType.PROJECT ? without(p.projects(), Set.of(place.id())) : p.projects(),
-                p.roles().stream().filter(role -> !concerns(role, place)).toList(), p.custom(), p.mayGive(), p.mayRecord(), p.exceptions())),
-                resources, rules, pending.stream().filter(r -> !concerns(r.ask(), place)).collect(Collectors.toSet()));
+                p.roles().stream().filter(role -> !concerns(role, place)).toList(), p.custom(), p.mayGive(), p.mayRecord(), withoutRules(p.exceptions(), gone))),
+                resources, rules.stream().filter(r -> !gone.contains(r.id())).toList(), pending.stream().filter(r -> !concerns(r.ask(), place)).collect(Collectors.toSet()));
     }
 
     private static boolean concerns(Ask ask, Place place) {

@@ -3,10 +3,10 @@ package accessgraph.company;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import accessgraph.company.Company.*;
 
@@ -33,8 +33,27 @@ public sealed interface Change {
     /** The facts about a person that this change records or clears. */
     default Set<String> recordedFacts(Company company) { return Set.of(); }
 
+    /** Whether this adds something that needs an id of its own. */
+    default boolean adds() { return false; }
+
+    /** Whether the company already has the thing that this change adds, under this id. */
+    default boolean added(Company company, String id) { return false; }
+
+    /** The department, project, document or fact that this removes, if it removes one. */
+    default Optional<Target> removes() { return Optional.empty(); }
+
+    record Target(PolicyCheck.Named type, String id) {
+        /** Policies that name it go away with it, which takes the right to edit policies. */
+        Set<String> actions(Company company, String action) {
+            return company.rulesNaming(type, id).isEmpty() ? Set.of(action) : Set.of(action, "edit_policies");
+        }
+    }
+
     /** The request that this change answers, if there is one. */
     default Optional<Ask> ask() { return Optional.empty(); }
+
+    /** The same request with everything that is known about it, or empty when nobody asked. */
+    default Optional<Pending> answered(Company company) { return Optional.empty(); }
 
     /** Returns the company as it would be afterwards. Nothing is saved. Throws if the change is invalid. */
     Company applyTo(Company company, Context context);
@@ -57,6 +76,8 @@ public sealed interface Change {
         }
 
         public String action() { return "edit_organization"; }
+        public boolean adds() { return id.isEmpty(); }
+        public boolean added(Company company, String id) { return company.has(new Place(type, id)); }
 
         public Company applyTo(Company company, Context context) {
             var place = new Place(type, id.orElse(context.newId()));
@@ -71,6 +92,8 @@ public sealed interface Change {
     record RemovePlace(Place place) implements Change {
         public RemovePlace { requirePlace(place.type()); }
         public String action() { return "edit_organization"; }
+        public Optional<Target> removes() { return Optional.of(new Target(PolicyCheck.Named.of(place.type()), place.id())); }
+        public Set<String> actions(Company company) { return removes().get().actions(company, action()); }
         public Company applyTo(Company company, Context context) { return company.removePlace(place); }
     }
 
@@ -113,20 +136,33 @@ public sealed interface Change {
         public Optional<String> document() {
             return Optional.of(sentence.documents()).filter(d -> d.type() == PolicySentence.DocumentsType.DOCUMENT).map(PolicySentence.Documents::value);
         }
+        public boolean adds() { return true; }
+        public boolean added(Company company, String id) { return hasRule(company, id); }
 
         public Company applyTo(Company company, Context context) {
             var rule = sentence.toRule(context.newId(), company);
-            company.rules().stream().filter(r -> r.kind() == rule.kind() && r.applies().equals(rule.applies()) && r.condition().equals(rule.condition()))
-                    .findFirst().ifPresent(same -> {
+            company.rules().stream().filter(rule::sameLogic).findFirst().ifPresent(same -> {
                         throw new IllegalArgumentException("This policy already exists as “" + same.name() + "”" + (same.enabled() ? "" : ". It is turned off"));
                     });
             return company.savePolicy(rule);
         }
     }
 
+    /** Adds the policy, or replaces the one with this id. */
     record SavePolicy(Rule rule) implements Change {
+        private static final Pattern ID = Pattern.compile("[A-Za-z0-9._-]{1,100}"), RANDOM = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+
+        public SavePolicy {
+            requireName(rule.name());
+            if (!ID.matcher(rule.id()).matches()) throw new IllegalArgumentException("A policy id has 1 to 100 letters, digits, dots, dashes and underscores");
+        }
+
         public String action() { return "edit_policies"; }
-        public Company applyTo(Company company, Context context) { return company.savePolicy(rule); }
+        public Company applyTo(Company company, Context context) {
+            // Otherwise someone could take the id of a policy that is about to be added.
+            if (RANDOM.matcher(rule.id()).matches() && !hasRule(company, rule.id())) throw new IllegalArgumentException("Choose a shorter id. Ids like this one are given by the server");
+            return company.savePolicy(rule);
+        }
     }
 
     /** Names only the policy, so switching it off cannot overwrite an edit someone else just made to it. */
@@ -137,7 +173,7 @@ public sealed interface Change {
         Rule changed(Company company) {
             var rule = company.rules().stream().filter(r -> r.id().equals(policy)).findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("Unknown id " + policy));
-            return new Rule(rule.id(), rule.name(), rule.kind(), enabled, rule.applies(), rule.condition());
+            return rule.switched(enabled);
         }
     }
 
@@ -145,20 +181,17 @@ public sealed interface Change {
      * The person is empty when adding someone. Joining a department or project may have to wait for
      * approval. Roles are assigned separately, because that needs another right. The attributes name only what changes,
      * so nobody clears a record that they were never shown.
+     *
+     * <p>Every fact that is named needs the right to record it, even if its value stays the same. Otherwise someone could
+     * try values until one is accepted, and so learn what is recorded.
      */
     record SavePerson(Optional<String> person, String name, List<String> departments, List<String> projects,
                       JsonNode attributes) implements Change {
         public SavePerson { requireName(name); }
         public String action() { return "edit_people"; }
-
-        public Set<String> recordedFacts(Company company) {
-            var old = person.map(company.employees()::get).map(Employee::custom).orElse(Map.of());
-            var now = changed(company).custom();
-            var facts = new TreeSet<>(old.keySet());
-            facts.addAll(now.keySet());
-            facts.removeIf(fact -> Objects.equals(old.get(fact), now.get(fact)));
-            return facts;
-        }
+        public boolean adds() { return person.isEmpty(); }
+        public boolean added(Company company, String id) { return company.employees().containsKey(id); }
+        public Set<String> recordedFacts(Company company) { return new TreeSet<>(attributes.propertyNames()); }
 
         /** Someone who may only record facts can still save a person when nothing else is different. */
         public Set<String> actions(Company company) {
@@ -184,6 +217,7 @@ public sealed interface Change {
     record Approve(String employee, Ask asked) implements Change {
         public String action() { return Company.approval(asked); }
         public Optional<Ask> ask() { return Optional.of(asked); }
+        public Optional<Pending> answered(Company company) { return company.request(employee, asked); }
         public Company applyTo(Company company, Context context) { return company.approve(employee, asked, context.date()); }
         public Optional<String> document() { return documentOf(asked); }
     }
@@ -192,6 +226,7 @@ public sealed interface Change {
     record Decline(String employee, Ask asked) implements Change {
         public String action() { return Company.approval(asked); }
         public Optional<Ask> ask() { return Optional.of(asked); }
+        public Optional<Pending> answered(Company company) { return company.request(employee, asked); }
         public Company applyTo(Company company, Context context) { return company.decline(employee, asked); }
         public Optional<String> document() { return documentOf(asked); }
     }
@@ -233,18 +268,18 @@ public sealed interface Change {
         }
 
         public String action() { return Company.DEFINE_FACTS; }
+        public boolean adds() { return fact.isEmpty(); }
+        public boolean added(Company company, String id) { return company.attributes().containsKey(id); }
         public Company applyTo(Company company, Context context) {
             if (fact.isPresent() && !company.attributes().containsKey(fact.get())) throw new IllegalArgumentException("Unknown id " + fact.get());
             return company.saveFact(fact.orElse(context.newId()), new AttributeDefinition(label.strip(), type, Optional.empty(), options), Set.copyOf(recorders));
         }
     }
 
-    /** Also removes the policies that use the fact, which takes the right to edit policies. */
     record RemoveFact(String fact) implements Change {
         public String action() { return Company.DEFINE_FACTS; }
-        public Set<String> actions(Company company) {
-            return company.rulesUsing(fact).isEmpty() ? Set.of(action()) : Set.of(action(), "edit_policies");
-        }
+        public Optional<Target> removes() { return Optional.of(new Target(PolicyCheck.Named.FACT, fact)); }
+        public Set<String> actions(Company company) { return removes().get().actions(company, action()); }
         public Company applyTo(Company company, Context context) { return company.removeFact(fact); }
     }
 
@@ -253,17 +288,26 @@ public sealed interface Change {
                         OwnerType ownerType, String owner, List<String> projects) implements Change {
         public SaveDocument { requireName(name); }
         public String action() { return "edit_documents"; }
-        public Company applyTo(Company company, Context context) { return company.saveDocument(document.orElse(context.newId()), changed()); }
+        public boolean adds() { return document.isEmpty(); }
+        public boolean added(Company company, String id) { return company.resources().containsKey(id); }
+        public Company applyTo(Company company, Context context) {
+            if (document.isPresent() && !company.resources().containsKey(document.get())) throw new IllegalArgumentException("Unknown id " + document.get());
+            return company.saveDocument(document.orElse(context.newId()), changed());
+        }
         Resource changed() { return new Resource(name.strip(), documentType, sensitivity, ownerType, owner, Set.copyOf(projects)); }
     }
 
     record RemoveDocument(String removed) implements Change {
         public String action() { return "edit_documents"; }
         public Optional<String> document() { return Optional.of(removed); }
+        public Optional<Target> removes() { return Optional.of(new Target(PolicyCheck.Named.DOCUMENT, removed)); }
+        public Set<String> actions(Company company) { return removes().get().actions(company, action()); }
         public Company applyTo(Company company, Context context) { return company.removeDocument(removed); }
     }
 
     private static Optional<String> documentOf(Ask ask) { return ask instanceof Reading reading ? Optional.of(reading.document()) : Optional.empty(); }
+
+    private static boolean hasRule(Company company, String id) { return company.rules().stream().anyMatch(r -> r.id().equals(id)); }
 
     private static void requirePlace(ScopeType type) {
         if (type == ScopeType.COMPANY) throw new IllegalArgumentException("Choose a department or a project");

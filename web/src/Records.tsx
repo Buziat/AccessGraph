@@ -156,11 +156,11 @@ export function Documents({ company, propose }: Props) {
   );
 }
 
-/** What each one means with the policies that every company starts with. */
+/** Whom each one is for, with the policies that every company starts with. Other policies can still refuse some of them. */
 const SENSITIVITIES: Record<string, { text: string; policies: string[] }> = {
-  public: { text: 'anyone can open it', policies: ['public-read'] },
-  internal: { text: 'its department and project can open it', policies: ['department-read', 'project-read'] },
-  restricted: { text: 'only its project can open it', policies: ['restricted', 'project-read'] },
+  public: { text: 'for everyone in the company', policies: ['public-read'] },
+  internal: { text: 'for its department and project', policies: ['department-read', 'project-read'] },
+  restricted: { text: 'for its project only', policies: ['restricted', 'project-read'] },
 };
 
 /** Says what a sensitivity means, unless a policy behind that is known to be off or gone. */
@@ -170,12 +170,23 @@ export function describe(sensitivity: string, policies: Company['policies']): st
   return holds ? `${sensitivity} – ${meaning.text}` : sensitivity;
 }
 
+/**
+ * Ticks the project that was chosen as owner, because its members expect to open the document. Ticked is the one that
+ * this ticked before, so that going through the list leaves no others behind.
+ */
+export function owned(owner: string, projects: string[], ticked?: string): { projects: string[]; ticked?: string } {
+  const project = owner.startsWith('PROJECT:') ? owner.slice('PROJECT:'.length) : undefined;
+  const left = projects.filter((p) => p !== ticked);
+  return !project || left.includes(project) ? { projects: left } : { projects: [...left, project], ticked: project };
+}
+
 function DocumentForm({ id, document, company, propose }: Props & { id: string; document?: DocumentDetails }) {
   const [name, setName] = useState(document?.name ?? '');
   const [documentType, setDocumentType] = useState(document?.type ?? 'plan');
   const [sensitivity, setSensitivity] = useState(document?.sensitivity ?? 'internal');
   const [owner, setOwner] = useState(document ? `${document.ownerType}:${document.owner}` : '');
   const [projects, setProjects] = useState(document?.projects ?? []);
+  const [ticked, setTicked] = useState<string>();
   const owners: [string, OwnerType, Record<string, { name: string }>][] = [
     ['Departments', 'DEPARTMENT', company.departments],
     ['Projects', 'PROJECT', company.projects],
@@ -223,7 +234,16 @@ function DocumentForm({ id, document, company, propose }: Props & { id: string; 
       </label>
       <label>
         Owner
-        <select value={owner} required onChange={(e) => setOwner(e.target.value)}>
+        <select
+          value={owner}
+          required
+          onChange={(e) => {
+            const next = owned(e.target.value, projects, ticked);
+            setOwner(e.target.value);
+            setProjects(next.projects);
+            setTicked(next.ticked);
+          }}
+        >
           <option value="">Choose an owner</option>
           {owners.map(([title, type, records]) => (
             <optgroup key={type} label={title}>

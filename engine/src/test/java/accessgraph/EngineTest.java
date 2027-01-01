@@ -56,13 +56,13 @@ class EngineTest {
     @Test
     void waivedRequirements() {
         for (var mode : Mode.values()) for (var a : Truth.values()) for (var b : Truth.values()) for (var x : Truth.values()) {
-            var waived = new Policy<String>("A", REQUIREMENT, r -> TRUE, r -> a, true);
+            var waived = new Policy<String>("a", "A", REQUIREMENT, r -> TRUE, r -> a, true);
             var result = evaluate("read", List.of(waived, rule("B", REQUIREMENT, b), rule("X", GRANT, x)), mode);
             assertEquals(b == TRUE && x == TRUE ? PERMIT : DENY, result.decision());
             assertEquals(a == TRUE ? PASSED : WAIVED, result.trace().getFirst().outcome());
         }
-        assertEquals(NOT_APPLICABLE, evaluate("read", List.of(new Policy<String>("A", REQUIREMENT, r -> FALSE, r -> FALSE, true)), EXPLAIN).trace().getFirst().outcome());
-        assertThrows(IllegalArgumentException.class, () -> new Policy<String>("X", GRANT, r -> TRUE, r -> TRUE, true));
+        assertEquals(NOT_APPLICABLE, evaluate("read", List.of(new Policy<String>("a", "A", REQUIREMENT, r -> FALSE, r -> FALSE, true)), EXPLAIN).trace().getFirst().outcome());
+        assertThrows(IllegalArgumentException.class, () -> new Policy<String>("x", "X", GRANT, r -> TRUE, r -> TRUE, true));
     }
 
     /** Exhausts all 3^4 combinations of two requirements and two grants, in mixed input order. */

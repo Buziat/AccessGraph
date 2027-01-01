@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { ApiError } from './api';
 import type { Change, Company, PendingRequest, Preview, RoleAssignment } from './api';
-import { approval, byPerson, disclaimer, list, quoted, summary, withoutEffect } from './effects';
+import { approval, byPerson, disclaimer, list, quoted, removal, summary, withoutEffect } from './effects';
 import { Facts } from './Facts';
 import { Logic, Policies } from './Policies';
 import { Places } from './Places';
@@ -140,12 +140,12 @@ function RequestList({ requests, propose }: { requests: PendingRequest[]; propos
               <br />
               <span className="detail">
                 Asked by {r.requestedBy}
-                {(!r.canApprove || r.steppingIn) && `, waiting for ${approval(r.approvers)}`}
+                {!r.hidden && (!r.canApprove || r.steppingIn) && `, waiting for ${approval(r.approvers)}`}
                 {r.bypassed.length > 0 && `. Goes past ${quoted(r.bypassed)}`}
               </span>
             </span>
             <span className="answers">
-              {r.canApprove && (
+              {r.canApprove && !r.needless && (
                 <button aria-label={title('Approve')} onClick={() => propose(title('Approve'), answer('approve', r))}>
                   Approve
                 </button>
@@ -365,15 +365,17 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
   async function confirm(shown: Preview) {
     setSaving(true);
     try {
-      await api.confirmChange(simulation, viewAs, change, shown.token);
+      await api.confirmChange(simulation, viewAs, change, shown);
       dialog.current?.close();
       onChanged();
     } catch (e) {
       setMessage((e as Error).message);
-      setPreview(undefined);
       setSaving(false);
+      // Without an answer, nobody knows whether it was saved. The same confirmation can be sent again safely.
+      if (!(e instanceof ApiError) || e.status >= 500) return;
+      setPreview(undefined);
       // Someone else changed the company first. Show the new effects and ask again.
-      if (!(e instanceof ApiError) || e.status !== 409) return;
+      if (e.status !== 409) return;
       try {
         setPreview(await api.previewChange(simulation, viewAs, change));
         setMessage('The company changed while you were looking. These are the effects now.');
@@ -400,14 +402,21 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
           <Logic policy={preview.policy} />
         </div>
       )}
+      {preview && preview.edits.length > 0 && (
+        <ul className="edits" aria-label="What this edit changes">
+          {preview.edits.map((edit) => (
+            <li key={edit}>{edit}</li>
+          ))}
+        </ul>
+      )}
       {preview && <p>{summary(preview)}</p>}
       {preview && <p>{withoutEffect(preview, change)}</p>}
       {preview && preview.blocked.length > 0 && (
         <div className="blocked">
           <p>These people fit the policy, but a required rule still refuses them at least part of it:</p>
           <ul>
-            {preview.blocked.map((b) => (
-              <li key={b.policy}>
+            {preview.blocked.map((b, i) => (
+              <li key={i}>
                 <strong>{b.policy}</strong> refuses {list(b.people, 'and')}.
               </li>
             ))}
@@ -415,12 +424,12 @@ export function Confirm({ simulation, viewAs, proposal, onClose, onChanged }: Co
         </div>
       )}
       {preview && disclaimer(preview, change) && <p className="missing">{disclaimer(preview, change)}</p>}
-      {preview?.removal && (
-        <p className="missing">
-          This also deletes {preview.removal.records === 1 ? 'one person’s record' : `the records of ${preview.removal.records} people`}
-          {preview.removal.policies.length > 0 && ` and removes ${quoted(preview.removal.policies)}`}.
+      {preview?.removal && <p className="missing">{removal(preview.removal)}</p>}
+      {preview?.settled.map((request) => (
+        <p key={request} className="missing">
+          The request for {request} ends, because it is no longer needed.
         </p>
-      )}
+      ))}
       {preview && preview.bypassed.length > 0 && (
         <p className="missing">
           {change.type === 'request_access' ? 'Approval would bypass' : 'This bypasses'} {quoted(preview.bypassed)}, for this

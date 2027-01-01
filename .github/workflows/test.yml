@@ -1,0 +1,36 @@
+# Runs every test on each push. Render deploys only what passes, as render.yaml says.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: accessgraph
+          POSTGRES_DB: accessgraph_test
+          # Only reachable inside this run, which ends with it.
+          POSTGRES_PASSWORD: accessgraph
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U accessgraph -d accessgraph_test" --health-interval 2s --health-retries 30
+    env:
+      SPRING_DATASOURCE_PASSWORD: accessgraph
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: sh ./mvnw -B -ntp verify

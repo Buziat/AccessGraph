@@ -7,13 +7,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import accessgraph.company.AttributeDefinition.Type;
 
 /** Converts custom attribute values to and from JSON. The definition says what a value should be. */
 final class AttributeJson {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** Reads numbers as they are written. Otherwise 0.000001 would come back with digits that nobody typed. */
+    private static final JsonMapper JSON = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
     private AttributeJson() {}
 
@@ -61,9 +63,18 @@ final class AttributeJson {
 
     /** Keeps numbers to a size that every part of the application stores exactly. */
     static BigDecimal number(BigDecimal value, String label) {
-        if (value.scale() > 6 || value.precision() > 15 || (long) value.precision() - value.scale() > 15)
-            throw new IllegalArgumentException(label + " needs a number with at most 15 digits, 6 of them after the point");
-        return value;
+        // Checks the rough size first, because writing out a number such as 1e999999 would take a million digits.
+        if (Math.abs((long) value.scale()) <= 100 && value.precision() <= 100) {
+            var plain = plain(value);
+            if (plain.scale() <= 6 && plain.precision() <= 15) return plain;
+        }
+        throw new IllegalArgumentException(label + " needs a number with at most 15 digits, 6 of them after the point");
+    }
+
+    /** One way to write each number, so that 5 and 5.0 are the same value. */
+    static BigDecimal plain(BigDecimal value) {
+        var stripped = value.stripTrailingZeros();
+        return stripped.scale() < 0 ? stripped.setScale(0) : stripped;
     }
 
     private static Object read(JsonNode node, Type type, AttributeDefinition definition) {
@@ -76,7 +87,7 @@ final class AttributeJson {
         if (!matches) throw new IllegalArgumentException(definition.label() + " needs a value of type " + type.name().toLowerCase());
         return switch (type) {
             case BOOLEAN -> node.booleanValue();
-            case NUMBER -> number(decimal(node, definition), definition.label());
+            case NUMBER -> number(decimal(node, definition.label()), definition.label());
             case STRING, ENUMERATION -> node.stringValue();
             case DATE -> date(node.stringValue(), definition);
             case LIST -> {
@@ -88,11 +99,11 @@ final class AttributeJson {
     }
 
     /** A number that is too large for the parser arrives as infinity. */
-    private static BigDecimal decimal(JsonNode node, AttributeDefinition definition) {
+    static BigDecimal decimal(JsonNode node, String label) {
         try {
             return node.decimalValue();
         } catch (JacksonException e) {
-            throw new IllegalArgumentException(definition.label() + " needs a smaller number");
+            throw new IllegalArgumentException(label + " needs a smaller number");
         }
     }
 

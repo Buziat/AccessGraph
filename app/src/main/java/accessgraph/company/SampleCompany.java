@@ -73,6 +73,9 @@ public final class SampleCompany {
             defaultRules());
     }
 
+    /** These name the training fact, which can be renamed. */
+    private static Optional<PolicyTitle> titled(String text) { return Optional.of(new PolicyTitle.OfFact("training_completed", text)); }
+
     public static List<Rule> defaultRules() {
         var sharesProject = new AnyItem(new Attribute("user.projects"),
                 new Compare(new Item(), IN, new Attribute("resource.projects")));
@@ -83,7 +86,7 @@ public final class SampleCompany {
                 new Compare(new ItemField("scope_type"), EQUAL, new Literal("company")))));
         return List.of(
             new Rule("training", "Training completed", Kind.REQUIREMENT, true, new And(List.of(isUse, new Not(sensitivity("public")))),
-                new Compare(new Attribute("user.custom.training_completed"), EQUAL, new Literal(true))),
+                new Compare(new Attribute("user.custom.training_completed"), EQUAL, new Literal(true)), titled("%s")),
             // Handles the exception to managers seeing everything below them.
             new Rule("restricted", "Restricted documents need project membership", Kind.REQUIREMENT, true,
                 new And(List.of(isUse, sensitivity("restricted"))), sharesProject),
@@ -110,8 +113,8 @@ public final class SampleCompany {
                 role("lead", "project", EQUAL, new Attribute("request.project"))),
             new Rule("hr-people", "Human Resources manages people", Kind.GRANT, true, action("edit_people"), humanResources),
             // Step 21. Whoever has this right can use it for everyone, including themselves.
-            new Rule("hr-attributes", "Human Resources records training", Kind.GRANT, true, new And(List.of(action(Company.EDIT_ATTRIBUTES),
-                new Compare(new Attribute("request.fact"), EQUAL, new Literal("training_completed")))), humanResources),
+            new Rule("hr-attributes", "Human Resources records “Training completed”", Kind.GRANT, true, new And(List.of(action(Company.EDIT_ATTRIBUTES),
+                new Compare(new Attribute("request.fact"), EQUAL, new Literal("training_completed")))), humanResources, titled("Human Resources records “%s”")),
             // Step 26. Every other fact starts with administrators, who choose who else records it.
             new Rule("fact-recorders", "People record the facts they were chosen for", Kind.GRANT, true, action(Company.EDIT_ATTRIBUTES),
                 new Compare(new Attribute("user.id"), IN, new Attribute("request.recorders"))),

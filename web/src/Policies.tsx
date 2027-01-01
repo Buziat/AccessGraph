@@ -232,7 +232,7 @@ function Writer({ company, propose }: Props) {
           <optgroup label="One document">{options(named(company.documentNames ?? {}), 'DOCUMENT:')}</optgroup>
         </select>
       </label>
-      <button disabled={actions.length === 0 || (sentence.who === 'record' && fact?.type === 'ENUMERATION' && choices.length === 0)}>Preview</button>
+      <button disabled={actions.length === 0 || (sentence.who === 'record' && (!fact || (fact.type === 'ENUMERATION' && choices.length === 0)))}>Preview</button>
     </form>
   );
 }

@@ -13,7 +13,6 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import accessgraph.AuthorizationEngine;
-import accessgraph.AuthorizationEngine.Check;
 import accessgraph.AuthorizationEngine.Decision;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
@@ -40,7 +39,8 @@ public record AccessMap(String employee, String name, List<Connection> connectio
      * Without permission, the rules are the required ones that refuse. With it, they are the ones that an exception goes past.
      * The relation says how the connection's place and the document belong together, if they do.
      */
-    public record Route(String action, String policy, String via, List<String> with, String relation, boolean allowed, List<Check> rules) {}
+    public record Route(String action, String policy, String via, List<String> with, String relation, boolean allowed, List<Refusal> rules) {}
+    public record Refusal(String name, Kind kind, Outcome outcome) {}
 
     /** A connection and what it stands for in the person's record. */
     private record Link(Connection shown, Ask ask) {}
@@ -87,15 +87,15 @@ public record AccessMap(String employee, String name, List<Connection> connectio
                 var request = new Request(employee, action, Optional.of(document), project, date);
                 var result = company.decide(request, Mode.EXPLAIN);
                 boolean allowed = result.decision() == Decision.PERMIT;
-                var rules = Company.explained(result, unknown).trace().stream().filter(c -> c.kind() == Kind.REQUIREMENT
-                        && (AuthorizationEngine.blocks(c.outcome()) || c.outcome() == Outcome.WAIVED)).toList();
+                var rules = result.trace().stream().filter(c -> c.kind() == Kind.REQUIREMENT && (AuthorizationEngine.blocks(c.outcome()) || c.outcome() == Outcome.WAIVED))
+                        .map(c -> new Refusal(unknown.getOrDefault(c.id(), c.name()), c.kind(), c.outcome())).toList();
                 // Every policy is asked about the same few versions of the person.
                 var facts = new HashMap<List<Link>, Facts>();
                 for (var rule : company.rules()) if (rule.enabled() && rule.kind() == Kind.GRANT) {
                     Predicate<List<Link>> matches = some -> matches(rule, facts.computeIfAbsent(List.copyOf(some),
                             held -> company.facts(request, only(person, held))));
                     if (!matches.test(links)) continue;
-                    var name = unknown.getOrDefault(rule.name(), rule.name());
+                    var name = unknown.getOrDefault(rule.id(), rule.name());
                     needed(links, matches).forEach((via, with) -> {
                         var id = via.map(l -> l.shown().id()).orElse(null);
                         var route = new Route(action, name, id, with.stream().map(l -> l.shown().name()).toList(),

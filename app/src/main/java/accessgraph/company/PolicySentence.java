@@ -14,9 +14,9 @@ import static accessgraph.Expression.Operator.*;
 
 /**
  * A policy written by filling in the blanks of "[Only] who can do what with which documents".
- * It becomes an ordinary policy, and the words become its name.
+ * It becomes an ordinary policy, and the words become its name. The sentence is saved too, so that the name follows a rename.
  */
-public record PolicySentence(boolean only, Who who, List<String> actions, Documents documents) {
+public record PolicySentence(boolean only, Who who, List<String> actions, Documents documents) implements PolicyTitle {
     public enum WhoType { EVERYONE, ROLE, DEPARTMENT, PROJECT, DOCUMENT_DEPARTMENT, DOCUMENT_PROJECT, ATTRIBUTE }
     public enum DocumentsType { ALL, TYPE, SENSITIVITY, DOCUMENT }
 
@@ -54,6 +54,7 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
     }
 
     Rule toRule(String id, Company company) {
+        var names = company.names();
         var applies = new ArrayList<Expression>(List.of(isAction(actions)));
         switch (documents.type()) {
             case ALL -> { }
@@ -61,11 +62,11 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
             case SENSITIVITY -> applies.add(equal("resource.sensitivity", documents.value()));
             case DOCUMENT -> applies.add(equal("resource.id", documents.value()));
         }
-        return new Rule(id, words(company), only ? Kind.REQUIREMENT : Kind.GRANT, true,
-                applies.size() == 1 ? applies.getFirst() : new And(applies), condition(company));
+        return new Rule(id, words(names), only ? Kind.REQUIREMENT : Kind.GRANT, true,
+                applies.size() == 1 ? applies.getFirst() : new And(applies), condition(names), Optional.of(this));
     }
 
-    private Expression condition(Company company) {
+    private Expression condition(Names names) {
         return switch (who.type()) {
             case EVERYONE -> new HasItems(new Literal(List.of(true)));
             case ROLE -> switch (who.where()) {
@@ -82,10 +83,10 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
             case DOCUMENT_PROJECT -> new AnyItem(new Attribute("user.projects"), new Compare(new Item(), IN, new Attribute("resource.projects")));
             case ATTRIBUTE -> {
                 var value = new Attribute(PolicyCheck.CUSTOM + who.id());
-                yield switch (company.attributes().get(who.id()).type()) {
+                yield switch (names.attributes().get(who.id()).type()) {
                     case BOOLEAN -> new Compare(value, EQUAL, new Literal(true));
-                    case ENUMERATION -> new Compare(value, IN, new Literal(choices(company)));
-                    case NUMBER -> new Compare(value, GREATER_OR_EQUAL, new Literal(lowest(company)));
+                    case ENUMERATION -> new Compare(value, IN, new Literal(choices(names)));
+                    case NUMBER -> new Compare(value, GREATER_OR_EQUAL, new Literal(lowest(names)));
                     case DATE -> new Compare(value, GREATER_OR_EQUAL, new Attribute("request.date"));
                     case STRING, LIST -> throw new IllegalArgumentException("A sentence cannot use this kind of fact");
                 };
@@ -94,15 +95,15 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
     }
 
     /** In the order of the definition, so the same choices always make the same policy. */
-    private List<String> choices(Company company) {
-        var fact = company.attributes().get(who.id());
+    private List<String> choices(Names names) {
+        var fact = names.attributes().get(who.id());
         if (who.values().isEmpty()) throw new IllegalArgumentException("Choose at least one value for “" + fact.label() + "”");
         for (var value : who.values()) if (!fact.options().contains(value)) throw new IllegalArgumentException("“" + fact.label() + "” has no choice " + value);
         return fact.options().stream().filter(who.values()::contains).toList();
     }
 
-    private BigDecimal lowest(Company company) {
-        var label = company.attributes().get(who.id()).label();
+    private BigDecimal lowest(Names names) {
+        var label = names.attributes().get(who.id()).label();
         try {
             if (who.values().size() == 1) return AttributeJson.number(new BigDecimal(who.values().getFirst()), "“" + label + "”");
         } catch (NumberFormatException e) {
@@ -130,27 +131,27 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
     }
 
     /** Also checks that everything named exists. The engine would accept a misspelled id, and it would never match. */
-    String words(Company company) {
+    public String words(Names names) {
         var people = switch (who.type()) {
             case EVERYONE -> "everyone";
-            case ROLE -> "people with the role " + name(company.roles().get(who.id()), who.id()) + switch (who.where()) {
+            case ROLE -> "people with the role " + name(names.roles().get(who.id()), who.id()) + switch (who.where()) {
                 case COMPANY -> " across the company";
                 case DEPARTMENT -> " in the department that owns the document, or one above it,";
                 case PROJECT -> " in the document’s project";
             };
-            case DEPARTMENT -> "members of " + name(Optional.ofNullable(company.departments().get(who.id())).map(Department::name).orElse(null), who.id()) + ", or of a department below it,";
-            case PROJECT -> "members of " + name(Optional.ofNullable(company.projects().get(who.id())).map(Project::name).orElse(null), who.id());
+            case DEPARTMENT -> "members of " + name(Optional.ofNullable(names.departments().get(who.id())).map(Department::name).orElse(null), who.id()) + ", or of a department below it,";
+            case PROJECT -> "members of " + name(Optional.ofNullable(names.projects().get(who.id())).map(Project::name).orElse(null), who.id());
             case DOCUMENT_DEPARTMENT -> "members of the department that owns the document";
             case DOCUMENT_PROJECT -> "members of the document’s project";
             case ATTRIBUTE -> {
-                var attribute = company.attributes().get(who.id());
+                var attribute = names.attributes().get(who.id());
                 name(attribute == null ? null : attribute.label(), who.id());
                 boolean hasValues = attribute.type() == AttributeDefinition.Type.ENUMERATION || attribute.type() == AttributeDefinition.Type.NUMBER;
                 if (!hasValues && !who.values().isEmpty()) throw new IllegalArgumentException("“" + attribute.label() + "” takes no value here");
                 yield switch (attribute.type()) {
                     case BOOLEAN -> "people with “" + attribute.label() + "” on record";
-                    case ENUMERATION -> "people whose “" + attribute.label() + "” is " + String.join(" or ", choices(company));
-                    case NUMBER -> "people whose “" + attribute.label() + "” is at least " + lowest(company).toPlainString();
+                    case ENUMERATION -> "people whose “" + attribute.label() + "” is " + String.join(" or ", choices(names));
+                    case NUMBER -> "people whose “" + attribute.label() + "” is at least " + lowest(names).toPlainString();
                     case DATE -> "people whose “" + attribute.label() + "” is today or later";
                     case STRING, LIST -> throw new IllegalArgumentException("A sentence cannot use this kind of fact");
                 };
@@ -163,7 +164,7 @@ public record PolicySentence(boolean only, Who who, List<String> actions, Docume
                 if (!known.contains(documents.value())) throw new IllegalArgumentException("Unknown kind of document " + documents.value());
                 yield documents.value() + " documents";
             }
-            case DOCUMENT -> "the document " + name(Optional.ofNullable(company.resources().get(documents.value())).map(Resource::name).orElse(null), documents.value());
+            case DOCUMENT -> "the document " + name(Optional.ofNullable(names.resources().get(documents.value())).map(Resource::name).orElse(null), documents.value());
         };
         var verbs = actions.stream().map(VERBS::get).collect(Collectors.toCollection(ArrayList::new));
         var last = verbs.removeLast();

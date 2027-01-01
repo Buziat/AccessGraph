@@ -269,6 +269,8 @@ class CompanyStoreTest {
         assertThrows(IllegalStateException.class, () -> active.removeFact("level"));
         var off = new Rule("ranked", "Ranked", budget.kind(), false, policy.applies(), policy.condition());
         store.savePolicy(first, off);
+        databaseRejects("DELETE FROM user_attribute_definitions WHERE simulation_id = :s AND attribute_key = 'level'");
+        store.removePolicies(first, List.of("ranked"));
         store.removeFact(first, "level");
         var removed = changed.savePolicy(off).removeFact("level");
         assertEquals(removed, load(first));
@@ -298,6 +300,7 @@ class CompanyStoreTest {
                 new Rule("budget", "Renamed", budget.kind(), true, budget.condition(), budget.condition()))) {
             changed = changed.savePolicy(edited);
             store.savePolicy(first, edited);
+            store.saveExceptions(first, "sally", changed.employees().get("sally").exceptions());
             assertEquals(changed, load(first));
         }
         assertEquals(Map.of("hermes-budget", Set.of()), load(first).employees().get("sally").exceptions());

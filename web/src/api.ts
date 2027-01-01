@@ -101,6 +101,10 @@ export type PendingRequest = {
   /** This person can answer, although it is normally up to the approvers. */
   steppingIn: boolean;
   canTakeBack: boolean;
+  /** The person can read the document by now, so there is nothing to approve. */
+  needless: boolean;
+  /** It is about a document that the viewer can no longer see, so who answers it is not said. */
+  hidden: boolean;
 };
 export type Report = {
   documents: { id: string; name: string }[];
@@ -129,6 +133,8 @@ export type HistoryEvent = {
   scopeType: ScopeType | null;
   scope: string | null;
   inEffect: boolean;
+  /** It is in effect, and this person may give out and take away that role. */
+  canUndo: boolean;
 };
 /** The parts of the company that this person needs for administration. A part they may not use is null. */
 export type Company = {
@@ -218,15 +224,21 @@ export type Effect = {
 /** Partial previews cover only documents that this person can see. Whatever is waiting needs approval first. */
 export type Preview = {
   effects: Effect[];
+  /** What an edit writes over, with the old and the new value, in the words of the history. */
+  edits: string[];
   waiting: { request: string; approvers: string[] }[];
   policy: PolicyText | null;
   /** People who fit a new policy and are still refused, listed under each required rule that refuses them. */
   blocked: { policy: string; people: string[] }[];
   /** The required rules that an exception goes past, or would if this request were approved. */
   bypassed: string[];
-  /** What goes away with a removed fact. */
+  /** Requests that are no longer needed after this. */
+  settled: string[];
+  /** What goes away with something that is removed. Only a fact has records. */
   removal: { records: number; policies: string[] } | null;
   partial: boolean;
+  /** For an addition only. Sent back with the token, so that confirming twice adds one thing. */
+  nonce: string | null;
   token: string;
 };
 
@@ -313,8 +325,8 @@ export const getReport = (id: string, viewAs: string) => send<Report>('GET', `/$
 export const getHistory = (id: string, viewAs: string) => send<HistoryEvent[]>('GET', `/${id}/history`, viewAs);
 export const previewChange = (id: string, viewAs: string, change: Change) =>
   send<Preview>('POST', `/${id}/changes/preview`, viewAs, change);
-export const confirmChange = (id: string, viewAs: string, change: Change, token: string) =>
-  send<void>('POST', `/${id}/changes`, viewAs, { change, token });
+export const confirmChange = (id: string, viewAs: string, change: Change, { nonce, token }: Preview) =>
+  send<void>('POST', `/${id}/changes`, viewAs, { change, nonce, token });
 export const getMap = (id: string, viewAs: string, employee: string) => send<AccessMap>('GET', `/${id}/map/${employee}`, viewAs);
 export const explain = (id: string, viewAs: string, employee: string, document: string, access: Access) =>
   send<Result>('POST', `/${id}/decisions`, viewAs, {

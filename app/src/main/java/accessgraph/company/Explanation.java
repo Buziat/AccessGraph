@@ -19,21 +19,25 @@ import accessgraph.company.Company.*;
 public record Explanation(Decision decision, List<Step> trace) {
     public record Step(String name, Kind kind, Outcome outcome, List<String> missing) {}
 
-    /** The result is the engine's own. This only adds to it, and hides the names of policies this viewer may not know. */
+    /**
+     * The result is the engine's own. This only adds to it, and hides the names of policies this viewer may not know. A
+     * policy's name can contain a document that is hidden from them. Such a policy is left out if it does not apply, and
+     * otherwise loses its name. No ids are included, because those would tell two hidden policies apart.
+     */
     public static Explanation of(Company company, Request request, Result result, String viewer, LocalDate date) {
         Map<String, String> unknown = company.unknownNames(viewer, date);
         return new Explanation(result.decision(), result.trace().stream()
-                .filter(c -> c.outcome() != Outcome.NOT_APPLICABLE || !unknown.containsKey(c.name()))
-                .map(c -> new Step(unknown.getOrDefault(c.name(), c.name()), c.kind(), c.outcome(), switch (c.outcome()) {
-                    case UNKNOWN_TARGET, UNKNOWN_CONDITION -> missing(company, request, c.name(), c.kind());
+                .filter(c -> c.outcome() != Outcome.NOT_APPLICABLE || !unknown.containsKey(c.id()))
+                .map(c -> new Step(unknown.getOrDefault(c.id(), c.name()), c.kind(), c.outcome(), switch (c.outcome()) {
+                    case UNKNOWN_TARGET, UNKNOWN_CONDITION -> missing(company, request, c.id());
                     default -> List.of();
                 })).toList());
     }
 
-    private static List<String> missing(Company company, Request request, String policy, Kind kind) {
+    private static List<String> missing(Company company, Request request, String policy) {
         var facts = company.facts(request);
         var found = new LinkedHashSet<String>();
-        for (var rule : company.rules()) if (rule.enabled() && rule.kind() == kind && rule.name().equals(policy)) {
+        for (var rule : company.rules()) if (rule.id().equals(policy)) {
             var target = rule.applies().evaluate(facts);
             if (target != Truth.FALSE) for (var name : missing(target == Truth.UNKNOWN ? rule.applies() : rule.condition(), facts))
                 found.add(describe(company, request, name));

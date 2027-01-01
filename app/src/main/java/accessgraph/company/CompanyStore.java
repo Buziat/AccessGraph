@@ -40,6 +40,20 @@ public class CompanyStore {
     @Transactional
     public void create(UUID simulation, Company company) {
         insert("simulations", simulation, row("name", company.name()));
+        fill(simulation, company);
+    }
+
+    /** Puts another company in the place of this one. The row that others lock stays, so they wait instead of finding nothing. */
+    @Transactional
+    public void replace(UUID simulation, Company company) {
+        // In this order because departments, projects, roles and facts cannot go while anything still uses them.
+        for (var table : List.of("history", "resources", "users", "policies", "projects", "departments", "roles", "user_attribute_definitions"))
+            db.sql("DELETE FROM " + table + " WHERE simulation_id = :s").param("s", simulation).update();
+        rename(simulation, company.name());
+        fill(simulation, company);
+    }
+
+    private void fill(UUID simulation, Company company) {
         // A parent must exist before its children.
         company.departments().keySet().stream()
                 .sorted(Comparator.comparingInt(id -> company.departmentPath(id).size()))
@@ -130,32 +144,25 @@ public class CompanyStore {
 
     /**
      * Creates or replaces a policy. This is the only way policies are written. The dependency rows come from
-     * the checked expressions in the same transaction, so they cannot disagree with the policy.
+     * the checked expressions in the same transaction, so they cannot disagree with the policy. Exceptions stay as they
+     * are. The caller knows which ones stop covering the policy when its logic changes, and saves those.
      */
     @Transactional
     public void savePolicy(UUID simulation, Rule rule) {
         lock(simulation);
         var dependencies = PolicyCheck.check(rule, attributes(simulation));
-        // An exception was approved for the logic as it was, so it stops covering a rule whose logic changes.
         db.sql("""
-                DELETE FROM exception_rules WHERE simulation_id = :s AND policy_id = :id AND NOT EXISTS (
-                    SELECT 1 FROM policies WHERE simulation_id = :s AND policy_id = :id AND kind = :kind
-                        AND applies = CAST(:applies AS jsonb) AND condition = CAST(:condition AS jsonb))
-                """)
-                .param("s", simulation).param("id", rule.id()).param("kind", rule.kind().name().toLowerCase())
-                .param("applies", PolicyJson.write(rule.applies())).param("condition", PolicyJson.write(rule.condition())).update();
-        db.sql("""
-                INSERT INTO policies (simulation_id, policy_id, name, kind, enabled, position, applies, condition)
+                INSERT INTO policies (simulation_id, policy_id, name, kind, enabled, position, applies, condition, title)
                 VALUES (:s, :id, :name, :kind, :enabled,
                     (SELECT coalesce(max(position), 0) + 1 FROM policies WHERE simulation_id = :s),
-                    CAST(:applies AS jsonb), CAST(:condition AS jsonb))
+                    CAST(:applies AS jsonb), CAST(:condition AS jsonb), CAST(:title AS jsonb))
                 ON CONFLICT (simulation_id, policy_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
-                    enabled = excluded.enabled, applies = excluded.applies, condition = excluded.condition
+                    enabled = excluded.enabled, applies = excluded.applies, condition = excluded.condition, title = excluded.title
                 """)
                 .param("s", simulation).param("id", rule.id()).param("name", rule.name())
                 .param("kind", rule.kind().name().toLowerCase()).param("enabled", rule.enabled())
                 .param("applies", PolicyJson.write(rule.applies())).param("condition", PolicyJson.write(rule.condition()))
-                .update();
+                .param("title", rule.title().map(PolicyTitle.Saved::write).orElse(null)).update();
         db.sql("DELETE FROM policy_attribute_dependencies WHERE simulation_id = :s AND policy_id = :id")
                 .param("s", simulation).param("id", rule.id()).update();
         for (var key : dependencies) insert("policy_attribute_dependencies", simulation,
@@ -180,11 +187,15 @@ public class CompanyStore {
         replaceLinks(simulation, "fact_recorders", "attribute_key", key, "user_id", recorders);
     }
 
-    /** Also removes every record of the fact and the policies that use it. The caller has checked that those are off. */
+    @Transactional
+    public void removePolicies(UUID simulation, List<String> ids) {
+        for (var id : ids) db.sql("DELETE FROM policies WHERE simulation_id = :s AND policy_id = :id").param("s", simulation).param("id", id).update();
+    }
+
+    /** Also removes every record of the fact. The database refuses while a policy still uses it. */
     @Transactional
     public void removeFact(UUID simulation, String key) {
         for (var sql : List.of("UPDATE users SET attributes = attributes - :key WHERE simulation_id = :s",
-                "DELETE FROM policies WHERE simulation_id = :s AND policy_id IN (SELECT policy_id FROM policy_attribute_dependencies WHERE simulation_id = :s AND attribute_key = :key)",
                 "DELETE FROM user_attribute_definitions WHERE simulation_id = :s AND attribute_key = :key"))
             db.sql(sql).param("s", simulation).param("key", key).update();
     }
@@ -235,7 +246,7 @@ public class CompanyStore {
         values.remove("user_id");
         values.putAll(row("actor_id", source.actor(), "actor_name", source.actorName(), "asked_by_id", source.askedBy().orElse(null),
                 "asked_by_name", source.askedByName().orElse(null),
-                "stepped_in_for", source.steppedInFor().isEmpty() ? null : String.join(", ", source.steppedInFor()),
+                "stepped_in_for", source.steppedInFor().isEmpty() ? null : source.steppedInFor().toArray(String[]::new),
                 "kind", entry.kind().name().toLowerCase(), "description", entry.text(), "subject_id", entry.person().orElse(null)));
         insert("history", simulation, values);
     }
@@ -247,7 +258,7 @@ public class CompanyStore {
                 .query((row, number) -> new History.Event(row.getTimestamp("happened_at").toInstant(),
                         new History.Source(row.getString("actor_id"), row.getString("actor_name"), Optional.ofNullable(row.getString("asked_by_id")),
                                 Optional.ofNullable(row.getString("asked_by_name")),
-                                Optional.ofNullable(row.getString("stepped_in_for")).map(List::of).orElse(List.of())),
+                                row.getArray("stepped_in_for") == null ? List.of() : List.of((String[]) row.getArray("stepped_in_for").getArray())),
                         new History.Entry(History.Kind.valueOf(row.getString("kind").toUpperCase()), row.getString("description"),
                                 Optional.ofNullable(row.getString("subject_id")),
                                 row.getString("role_id") == null ? Optional.empty() : Optional.of(role(row))))).list();
@@ -372,7 +383,8 @@ public class CompanyStore {
         var rules = db.sql("SELECT * FROM policies WHERE simulation_id = :s ORDER BY position").param("s", simulation)
                 .query((row, number) -> new Rule(row.getString("policy_id"), row.getString("name"),
                         Kind.valueOf(row.getString("kind").toUpperCase()), row.getBoolean("enabled"),
-                        PolicyJson.read(row.getString("applies")), PolicyJson.read(row.getString("condition")))).list();
+                        PolicyJson.read(row.getString("applies")), PolicyJson.read(row.getString("condition")),
+                        Optional.ofNullable(row.getString("title")).map(PolicyTitle.Saved::read))).list();
         var pending = new HashSet<Pending>();
         db.sql("SELECT * FROM pending_requests WHERE simulation_id = :s").param("s", simulation).query(row -> {
             var department = row.getString("department_id");

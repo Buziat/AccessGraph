@@ -54,6 +54,15 @@ export function disclaimer({ effects, partial }: Preview, change: Change): strin
 
 const named = (actions: string[], prefix: string) => actions.filter((a) => a.startsWith(prefix)).map((a) => a.slice(prefix.length));
 
+/** What goes away together with something that is removed. There is always at least one of the two. */
+export function removal({ records, policies }: NonNullable<Preview['removal']>): string {
+  const gone = [
+    ...(records > 0 ? [`deletes ${records === 1 ? 'one person’s record' : `the records of ${records} people`}`] : []),
+    ...(policies.length > 0 ? [`removes ${quoted(policies)}`] : []),
+  ];
+  return `This also ${list(gone, 'and')}.`;
+}
+
 /** Says who has to approve. Any one of them is enough. */
 export const approval = (approvers: string[]) => (approvers.length > 0 ? list(approvers, 'or') : 'an administrator');
 

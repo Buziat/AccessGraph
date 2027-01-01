@@ -28,7 +28,6 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import tools.jackson.databind.JsonNode;
 import accessgraph.AuthorizationEngine.Kind;
 import accessgraph.AuthorizationEngine.Mode;
-import accessgraph.AuthorizationEngine.Result;
 import accessgraph.AuthorizationEngine.Truth;
 import accessgraph.Facts;
 import accessgraph.company.AccessMap;
@@ -248,16 +247,22 @@ public class CompanyController {
         }
     }
 
-    public record Confirmation(ChangeBody change, String token) {}
+    /** The nonce and the token come from the preview. Only an addition has a nonce. */
+    public record Confirmation(ChangeBody change, UUID nonce, String token) {}
     /**
      * A request that this person can answer or made themselves. It waits for any one of the approvers, or for an
      * administrator when there are none. Someone who is not an approver and can answer anyway would be stepping in.
+     * Needless means that the person can read the document by now. Hidden means that it is about a document that this
+     * viewer can no longer see, so nothing else is said about it.
      */
     public record PendingView(String employee, String role, ScopeType scopeType, String scope, String document, List<String> bypassed, String text, String requestedBy,
-                              List<String> approvers, boolean canApprove, boolean steppingIn, boolean canTakeBack) {}
-    /** An entry about a role or a right is in effect until that role or right is taken away. Only the latest one counts. */
+                              List<String> approvers, boolean canApprove, boolean steppingIn, boolean canTakeBack, boolean needless, boolean hidden) {}
+    /**
+     * An entry about a role or a right is in effect until that role or right is taken away. Only the latest one counts.
+     * Undoing it takes the right to give out that role.
+     */
     public record EventView(Instant at, String actor, String askedBy, List<String> steppedInFor, History.Kind kind, String text,
-                            String person, String role, ScopeType scopeType, String scope, boolean inEffect) {}
+                            String person, String role, ScopeType scopeType, String scope, boolean inEffect, boolean canUndo) {}
     /** What a policy is about. One that covers using documents counts as that, whatever else it covers. */
     public enum About { SEE, USE, COMPANY }
     public record PolicyView(String id, boolean enabled, About about, PolicyText text) {
@@ -291,7 +296,7 @@ public class CompanyController {
      * no longer exists. The administration is null for someone who can change nothing.
      */
     public record Workspace(List<Person> people, Profile profile, List<String> permissions, List<Document> documents, Administration company) {}
-    public record Problem(String message, Result explanation) {}
+    public record Problem(String message, Explanation explanation) {}
 
     private final CompanyStore store;
     private final CompanyService service;
@@ -342,9 +347,12 @@ public class CompanyController {
         if (!visitor && !company.employees().containsKey(actor)) return new Workspace(people(company), null, List.of(), List.of(), null);
         var permissions = permissions(company, actor);
         return new Workspace(people(company), visitor ? null : profile(company, actor), permissions, visitor ? List.of() : documents(company, actor),
-                // Inspecting access is not a change, so on its own it needs none of this.
-                permissions.stream().allMatch("inspect_access"::equals) ? null : administration(company, actor));
+                // Neither of these changes anything on its own, so they need none of this.
+                Set.of("inspect_access", Company.BYPASS_RULES).containsAll(permissions) && !asked(company, actor) ? null : administration(company, actor));
     }
+
+    /** Whether this person waits for an answer. They can always take the request back, whatever rights they lost since. */
+    private static boolean asked(Company company, String actor) { return company.pending().stream().anyMatch(r -> r.requestedBy().equals(actor)); }
 
     /** What this person can administer. The interface shows only these controls. */
     @GetMapping("/{simulation}/permissions")
@@ -424,8 +432,8 @@ public class CompanyController {
     private static Administration administration(Company company, String actor) {
         var today = LocalDate.now();
         var allowed = Company.ADMINISTRATIVE_ACTIONS.stream().filter(a -> company.mayAdminister(actor, a, today)).toList();
-        // Someone with no rights at all gets the usual refusal and explanation.
-        if (allowed.isEmpty()) CompanyService.require(company, actor, "inspect_access");
+        // Someone with no rights at all gets the usual refusal and explanation, or only their own requests.
+        if (allowed.isEmpty() && !asked(company, actor)) CompanyService.require(company, actor, "inspect_access");
         boolean roles = allowed.contains("assign_roles"), people = allowed.contains("edit_people") || allowed.contains(Company.EDIT_ATTRIBUTES);
         boolean facts = allowed.contains(Company.DEFINE_FACTS);
         var recordable = company.recordableFacts(actor, today);
@@ -442,7 +450,7 @@ public class CompanyController {
                 .sorted(Comparator.comparing(PendingView::steppingIn).thenComparing(PendingView::text).thenComparing(PendingView::employee)).toList();
         // Someone who only answers requests needs none of the lists that fill the forms.
         var exceptions = exceptions(company, actor, today).stream().filter(e -> company.oversees(actor, e.document(), today)).toList();
-        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES).containsAll(allowed)) return new Administration(company.name(), Map.of(), Map.of(), Map.of(), Map.of(),
+        if (Set.of(Company.APPROVE_MEMBERS, Company.APPROVE_ROLES, Company.APPROVE_ACCESS, Company.BYPASS_RULES, "inspect_access").containsAll(allowed)) return new Administration(company.name(), Map.of(), Map.of(), Map.of(), Map.of(),
                 null, null, List.of(), List.of(), null, null, List.of(), List.of(), requests, exceptions);
         boolean policies = allowed.contains("edit_policies");
         var attributes = new TreeMap<>(company.attributes());
@@ -465,6 +473,10 @@ public class CompanyController {
     }
 
     private static PendingView view(Company company, String actor, Pending request, LocalDate date) {
+        // The name could have changed since, and the rules and approvers could say what the document is.
+        if (request.ask() instanceof Reading(var employee, var document) && !company.canSee(actor, document, date) && !company.mayAdminister(actor, "inspect_access", date))
+            return new PendingView(employee, null, null, null, document, List.of(), company.nameOf(employee) + " reading a document that is hidden from you now",
+                    company.nameOf(request.requestedBy()), List.of(), false, false, request.requestedBy().equals(actor), false, true);
         var approvers = company.approvers(request.ask(), date);
         boolean canApprove = company.mayApprove(actor, request.ask(), date);
         var role = request.ask() instanceof RoleAssignment r ? r : null;
@@ -474,7 +486,8 @@ public class CompanyController {
                 role != null ? role.scope().orElse(null) : place != null ? place.id() : null, reading == null ? null : reading.document(),
                 reading == null ? List.of() : company.ruleNames(company.obstacles(reading, date), actor, date), company.describe(request), company.employees().get(request.requestedBy()).name(),
                 approvers.stream().map(id -> company.employees().get(id).name()).toList(), canApprove,
-                canApprove && !company.steppingInFor(actor, request.ask(), date).isEmpty(), request.requestedBy().equals(actor));
+                canApprove && !company.steppingInFor(actor, request.ask(), date).isEmpty(), request.requestedBy().equals(actor),
+                reading != null && company.allowed(reading.employee(), "read", reading.document(), date).isPresent(), false);
     }
 
     /** Everyone's roles, rights and access. */
@@ -491,6 +504,7 @@ public class CompanyController {
         var company = store.load(simulation);
         CompanyService.require(company, actor, "inspect_access");
         var seen = new HashSet<List<Object>>();
+        var assignable = company.assignableRoles(actor, LocalDate.now());
         return store.history(simulation).stream().map(event -> {
             var entry = event.entry();
             var role = entry.role().orElse(null);
@@ -500,7 +514,7 @@ public class CompanyController {
                     && seen.add(List.of(entry.kind(), entry.person().get(), role));
             return new EventView(event.at(), event.source().actor().equals(Company.VISITOR) ? "You" : event.source().actorName(), event.source().askedByName().orElse(null), event.source().steppedInFor(),
                     entry.kind(), entry.text(), entry.person().orElse(null), role == null ? null : role.role(), role == null ? null : role.type(),
-                    role == null ? null : role.scope().orElse(null), inEffect);
+                    role == null ? null : role.scope().orElse(null), inEffect, inEffect && assignable.contains(role.role()));
         }).toList();
     }
 
@@ -516,7 +530,7 @@ public class CompanyController {
     void confirm(@PathVariable UUID simulation, @RequestHeader(VIEW_AS) String actor, @RequestBody Confirmation body) {
         needs(body.change(), "change");
         needs(body.token(), "token");
-        service.confirm(simulation, actor, body.change().toChange(), body.token());
+        service.confirm(simulation, actor, body.change().toChange(), body.nonce(), body.token());
     }
 
     private static RoleAssignment assignment(String employee, String role, ScopeType type, String scope) {
@@ -556,7 +570,7 @@ public class CompanyController {
 
     @ExceptionHandler
     @ResponseStatus(HttpStatus.FORBIDDEN)
-    Problem denied(CompanyService.AccessDenied e) { return new Problem(e.getMessage(), e.result()); }
+    Problem denied(CompanyService.AccessDenied e) { return new Problem(e.getMessage(), e.explanation()); }
 
     @ExceptionHandler
     @ResponseStatus(HttpStatus.NOT_FOUND)

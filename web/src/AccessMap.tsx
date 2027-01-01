@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import type { AccessMap as Data, Person } from './api';
 import { Decision } from './Decision';
 import { map as mapOf, useLatest } from './latest';
-import { BOX, edges, layout, strongest, what, why, type Edge, type Line, type Tone, type Why } from './map';
+import { BOX, edges, layout, spoken, strongest, what, why, type Edge, type Line, type Tone, type Why } from './map';
 import { Failed, Waiting } from './Status';
 
 /** The people are the choices for whose map to show. Without any, this person sees only their own. */
@@ -111,7 +111,7 @@ function Drawing({ map, selected, onSelect }: { map: Data; selected?: Selected; 
       className="edge"
       role="img"
       tabIndex={0}
-      aria-label={[text.title, ...text.lines.map((l) => l.text), text.note].filter(Boolean).join('. ')}
+      aria-label={spoken(text)}
       onPointerMove={(e: PointerEvent) => show(text, e.clientX, e.clientY)}
       onPointerDown={(e: PointerEvent) => show(text, e.clientX, e.clientY)}
       onPointerLeave={(e: PointerEvent) => e.pointerType === 'mouse' && setTip(undefined)}

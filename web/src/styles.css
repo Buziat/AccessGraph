@@ -316,6 +316,7 @@ dialog.small { width: min(26rem, calc(100vw - 2rem)); }
 .logic dd { font-weight: 400; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 0.8125rem; }
 .translation h3 { margin-top: 0.5rem; }
 .translation { margin-bottom: 0.75rem; }
+.edits { margin-bottom: 0.75rem; max-height: 30vh; overflow-y: auto; }
 .rows details { flex: 1; min-width: 0; margin: 0; color: inherit; font-size: inherit; }
 .rows .off summary { color: var(--quiet); }
 .group, .rows details { font-weight: 400; }

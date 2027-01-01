@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Change, Effect, Preview } from './api';
-import { approval, byPerson, disclaimer, rights, sentences, summary, withoutEffect } from './effects';
+import { approval, byPerson, disclaimer, removal, rights, sentences, summary, withoutEffect } from './effects';
 
 const effect = (employee: string, name: string, documentName: string | null, gained: string[], lost: string[]): Effect => ({
   employee,
@@ -39,10 +39,10 @@ test('effects read as sentences', () => {
 });
 
 test('a partial preview never claims that nothing changes', () => {
-  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' })).toBe('Nobody’s access changes today.');
-  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, edits: [], settled: [], nonce: null, partial: false, token: '' })).toBe('Nobody’s access changes today.');
+  expect(summary({ effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, edits: [], settled: [], nonce: null, partial: true, token: '' })).toBe('Nobody’s access to documents you can see changes today.');
   const effects = [effect('a', 'Alex', 'Plan', ['read'], []), effect('a', 'Alex', 'Budget', ['read'], [])];
-  expect(summary({ effects, waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' })).toBe('This changes access for 1 person.');
+  expect(summary({ effects, waiting: [], policy: null, blocked: [], bypassed: [], removal: null, edits: [], settled: [], nonce: null, partial: false, token: '' })).toBe('This changes access for 1 person.');
 });
 
 test('people with the same name stay separate, and a mixed effect shows both sides', () => {
@@ -76,7 +76,7 @@ test('rights to record and to answer read as sentences', () => {
 
 test('a policy that changes nothing says why', () => {
   const policy = { name: 'P', kind: 'GRANT' as const, applies: '', condition: '' };
-  const preview: Preview = { effects: [], waiting: [], policy, blocked: [], bypassed: [], removal: null, partial: false, token: '' };
+  const preview: Preview = { effects: [], waiting: [], policy, blocked: [], bypassed: [], removal: null, edits: [], settled: [], nonce: null, partial: false, token: '' };
   const turn = (enabled: boolean): Change => ({ type: 'enable_policy', policy: 'p', enabled });
   expect(withoutEffect(preview, turn(true))).toContain('already has this access');
   expect(withoutEffect({ ...preview, policy: { ...policy, kind: 'REQUIREMENT' } }, turn(true))).toContain('already meets it');
@@ -88,7 +88,7 @@ test('a policy that changes nothing says why', () => {
 });
 
 test('a disclaimer comes with a right that someone gains', () => {
-  const preview: Preview = { effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, partial: false, token: '' };
+  const preview: Preview = { effects: [], waiting: [], policy: null, blocked: [], bypassed: [], removal: null, edits: [], settled: [], nonce: null, partial: false, token: '' };
   const giving = (...roles: string[]): Change => ({ type: 'set_giving', employee: 'omar', roles });
   const recording = (...recorders: string[]): Change => ({ type: 'save_fact', fact: null, label: 'Clearance', valueType: 'BOOLEAN', options: [], recorders });
   const gains = (right: string) => ({ ...preview, effects: [effect('omar', 'Omar', null, [right], [])] });
@@ -100,4 +100,11 @@ test('a disclaimer comes with a right that someone gains', () => {
   expect(disclaimer(gains('record_fact:Clearance'), recording())).toBeUndefined();
   expect(disclaimer({ ...preview, partial: true }, giving('lead'))).toContain('take these roles away too');
   expect(disclaimer(gains('assign_role:Lead'), { type: 'remove_person', person: 'omar' })).toBeUndefined();
+});
+
+test('a removal names only what really goes away', () => {
+  expect(removal({ records: 2, policies: ['A', 'B'] })).toBe('This also deletes the records of 2 people and removes “A” and “B”.');
+  expect(removal({ records: 1, policies: [] })).toBe('This also deletes one person’s record.');
+  // A department has no records.
+  expect(removal({ records: 0, policies: ['A'] })).toBe('This also removes “A”.');
 });

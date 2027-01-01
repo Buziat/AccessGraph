@@ -32,6 +32,9 @@ export function History({ simulation, viewAs, loaded, onChanged }: Props) {
     const { person, role, scopeType, scope } = event;
     if (!person || !role || !scopeType) return;
     try {
+      const giving = event.kind === 'RIGHT_GIVEN' ? (await api.getCompany(simulation, viewAs)).people[person]?.mayGive : [];
+      // Going on without it would take away every role that this person may give out.
+      if (!giving) throw new Error('Something here changed. Refresh the page to see it.');
       const change: Change =
         event.kind === 'ROLE_GIVEN'
           ? { type: 'remove_role', employee: person, role, scopeType, scope }
@@ -39,7 +42,7 @@ export function History({ simulation, viewAs, loaded, onChanged }: Props) {
               type: 'set_giving',
               employee: person,
               // Everything they may give out now, except this one.
-              roles: ((await api.getCompany(simulation, viewAs)).people[person]?.mayGive ?? []).filter((r) => r !== role),
+              roles: giving.filter((r) => r !== role),
             };
       setProposal({ title: `Undo “${event.text}”`, change });
     } catch (e) {
@@ -111,7 +114,7 @@ function Everyone({ report }: { report: Report }) {
         {report.people.flatMap((p) =>
           p.exceptions.map((e) => (
             <li key={`${p.id} ${e}`}>
-              <strong>{p.name}</strong> can read {e}.
+              <strong>{p.name}</strong> has an exception for {e}.
             </li>
           )),
         )}
@@ -173,7 +176,7 @@ function Events({ events, onUndo }: { events: HistoryEvent[]; onUndo: (event: Hi
                 {e.steppedInFor.length > 0 && <strong>, stepping in for {approval(e.steppedInFor)}</strong>}
               </span>
             </span>
-            {e.inEffect && (
+            {e.canUndo && (
               <button aria-label={`Undo ${e.text}`} onClick={() => onUndo(e)}>
                 Undo
               </button>

@@ -10,7 +10,7 @@ AccessGraph is an access control simulator. It models how a company decides who 
 
 - **Shows the company as any of its employees.** Each person sees only the documents and controls that the policies allow them.
 - **Explains its decisions.** Every document shows which rules were met, which were not, and what would have given access.
-- **Previews changes.** Before a change is saved, it shows who would gain or lose access. Someone who may not inspect everyone's access sees only the effects on documents they can see, and is told so.
+- **Previews changes.** Before a change is saved, it shows who would gain or lose access and which values it replaces. Someone who may not inspect everyone's access sees only the effects on documents they can see, and is told so.
 - **Handles requests and approvals.** An employee can ask for one locked document, and the request goes to someone with the authority to approve it.
 - **Lets you write policies as sentences.** You fill in the blanks and see the logic that will run before confirming.
 - **Keeps a history** of every change since the company was started or reset, and who made it.
@@ -53,7 +53,8 @@ I made the main design decisions, including the access model, how missing inform
 - The engine is checked on all 81 combinations of two required rules and two grants, in both of its modes.
 - The policy evaluator is compared with a separate evaluator on 20,000 random policies with missing information.
 - The access map is compared with the engine's own explanations in 60 random companies.
-- API tests send real requests to a running server and cover privilege escalation, lockout, hidden documents and simultaneous changes.
+- API tests send real requests to a running server and cover privilege escalation, lockout, hidden documents, simultaneous changes and repeated confirmations.
+- Every push runs all of the tests on GitHub, and the public site is updated only if they pass.
 
 [Benchmarks](docs/measurements.md) with up to 1,000 synthetic policies on one computer showed that, at that size, loading the company, which includes reading and checking its policies, took about three quarters of a request. The decision itself took at most 2%. Some rules have changed since then, and the benchmarks have not been repeated.
 
@@ -105,10 +106,10 @@ Start a simulation, then use its id in every other request. The `View-As` header
 | `GET /{id}/administration` | Load what this person needs for the changes they may make |
 | `GET /{id}/access` | Show everyone's roles, rights and access |
 | `GET /{id}/history` | List every change and who made it |
-| `POST /{id}/changes/preview` | Show who would gain or lose access |
-| `POST /{id}/changes` | Make a change, using the token from its preview |
+| `POST /{id}/changes/preview` | Show who would gain or lose access, and what an edit writes over |
+| `POST /{id}/changes` | Make a change, using the `token` from its preview, and the `nonce` if it adds something |
 
-A refused change returns 403 with the explanation, and an invalid one returns 400. A change that has to wait for another, such as removing a department's only manager, returns 409 and says what to do first. A confirmation also returns 409, and saves nothing, if the effects no longer match the preview. A hidden document gets the same answer as one that does not exist.
+A refused change returns 403 with the explanation, and an invalid one returns 400. A change that has to wait for another, such as removing a department's only manager, returns 409 and says what to do first. A confirmation also returns 409, and saves nothing, if the change would no longer do what the preview showed. Sending the same confirmation of an addition again succeeds and adds nothing. A hidden document gets the same answer as one that does not exist.
 
 </details>
 

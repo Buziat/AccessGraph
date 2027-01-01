@@ -41,7 +41,7 @@ export function Documents({ simulation, viewAs, name, documents, loaded, onChang
       {document && (
         <section aria-labelledby="access" aria-live="polite">
           <h2 id="access">{document.name}</h2>
-          {!canOpen(document) && <Ask name={name} document={document} onAsk={setProposal} />}
+          {(!canOpen(document) || document.request) && <Ask name={name} document={document} onAsk={setProposal} />}
           {document.access.map((access) => (
             <Decision
               key={`${document.id} ${access.action} ${loaded}`}

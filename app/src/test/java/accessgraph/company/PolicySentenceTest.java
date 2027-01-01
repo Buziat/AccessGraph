@@ -163,7 +163,7 @@ class PolicySentenceTest {
     void onlyHidesForReal() {
         var company = company();
         var sentence = new PolicySentence(true, new Who(WhoType.PROJECT, "kiwi", null), List.of("discover"), new Documents(DocumentsType.DOCUMENT, "manual"));
-        assertEquals("Only members of Kiwi can see, read or approve the document Engineering Manual", sentence.words(company));
+        assertEquals("Only members of Kiwi can see, read or approve the document Engineering Manual", sentence.words(company.names()));
         assertTrue(company.canSee("sally", "manual", TODAY));
         var limited = company.savePolicy(sentence.toRule("new", company));
         assertTrue(!limited.canSee("sally", "manual", TODAY));
@@ -175,7 +175,7 @@ class PolicySentenceTest {
         var company = company();
         var all = company.resources().keySet();
         var lead = new PolicySentence(false, new Who(WhoType.ROLE, "lead", ScopeType.PROJECT), List.of("approve", "read"), new Documents(DocumentsType.TYPE, "plan"));
-        assertEquals("People with the role Lead in the document’s project can read and approve plan documents", lead.words(company));
+        assertEquals("People with the role Lead in the document’s project can read and approve plan documents", lead.words(company.names()));
         var text = PolicyText.of(lead.toRule("new", company), company, all);
         assertEquals("""
                 the action is one of read, approve

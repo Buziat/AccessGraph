@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import accessgraph.Expression;
@@ -17,7 +18,8 @@ import accessgraph.Expression.*;
  * because ignoring a misspelled one could change what a policy means.
  */
 public final class PolicyJson {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** Reads numbers as they are written, like AttributeJson. */
+    private static final JsonMapper JSON = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
     private PolicyJson() {}
 
@@ -32,11 +34,22 @@ public final class PolicyJson {
         } catch (JacksonException e) {
             throw new IllegalArgumentException("The policy is not valid JSON or is nested too deeply", e);
         }
-        return read(node, "policy");
+        return expression(node, "policy");
     }
 
-    /** The path names this part of the policy in error messages. */
-    public static Expression read(JsonNode node, String path) { return expression(node, path); }
+    /** Reads what someone sent. The path names this part of the policy in error messages. */
+    public static Expression read(JsonNode node, String path) {
+        checkValues(node, path);
+        return expression(node, path);
+    }
+
+    /** Refuses numbers and text that cannot be saved as they are. */
+    private static void checkValues(JsonNode node, String path) {
+        if (node.isNumber()) AttributeJson.number(AttributeJson.decimal(node, path), path);
+        if (node.isString() && node.stringValue().codePoints().anyMatch(c -> Character.getType(c) == Character.CONTROL || Character.getType(c) == Character.SURROGATE))
+            throw error(path, "text cannot contain control characters");
+        for (var child : node) checkValues(child, path);
+    }
 
     public static Map<String, Object> toMap(Expression node) {
         return switch (node) {
@@ -129,7 +142,7 @@ public final class PolicyJson {
     private static Object value(JsonNode node, String path) {
         if (node.isBoolean()) return node.booleanValue();
         if (node.isString()) return node.stringValue();
-        if (node.isNumber()) return node.decimalValue();
+        if (node.isNumber()) return AttributeJson.plain(node.decimalValue());
         if (node.isObject()) {
             fields(node, path, "date");
             try {

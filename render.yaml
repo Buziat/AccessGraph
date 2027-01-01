@@ -6,7 +6,8 @@ services:
     plan: free
     region: virginia
     healthCheckPath: /
-    autoDeployTrigger: commit
+    # Waits for the tests in .github/workflows/test.yml, and stays on the old version if they fail.
+    autoDeployTrigger: checksPass
     envVars:
       - key: DATABASE_URL
         sync: false

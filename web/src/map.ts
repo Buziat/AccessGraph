@@ -7,6 +7,13 @@ export type Tone = 'allow' | 'block' | 'see';
 export type Edge = { id: string; via: string | null; document: MapDocument; routes: Route[]; tone: Tone };
 export type Line = { symbol: string; text: string; tone: 'good' | 'bad' | 'neutral' };
 export type Why = { title: string; lines: Line[]; note?: string };
+
+/** One text for a screen reader. Some parts already end with a full stop. */
+export const spoken = ({ title, lines, note }: Why) =>
+  [title, ...lines.map((l) => l.text), note]
+    .filter(Boolean)
+    .map((part) => part!.replace(/\.$/, '') + '.')
+    .join(' ');
 type Point = { x: number; y: number };
 
 const VERBS = { discover: 'See', read: 'Read', approve: 'Approve' };
